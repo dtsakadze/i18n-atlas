@@ -93,6 +93,14 @@ function textCell(value, locale, onedit) {
   return cell
 }
 
+const eye = () => {
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  icon.setAttribute('viewBox', '0 0 24 24')
+  icon.setAttribute('aria-hidden', 'true')
+  icon.innerHTML = '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'
+  return icon
+}
+
 function row(e, usages, member, scope) {
   const id = `${scope}|${e.key}`
   const where = [...new Set(usages.map((u) => `${u.slot}, line ${u.line}`))]
@@ -110,39 +118,36 @@ function row(e, usages, member, scope) {
       !editingThis && h('button', { class: 'edit', 'aria-label': `Edit ${e.key}`, onclick: () => openInline(id, e.key) }, 'Edit'),
       where.map((w) => h('div', { class: 'where' }, w)),
       tags.length > 0 && h('div', {}, tags.map((i) => h('span', { class: 'tag' }, i === 'same' && scan.locales.length > 2 ? 'Same as source' : ISSUES[i]))),
-      h(
-        'div',
-        { class: 'links' },
-        showing &&
-          h(
-            'button',
-            {
-              class: 'pages',
-              'aria-label': `Show ${e.key} on page`,
-              onclick: () => {
-                origins = { hash: location.hash, top: document.querySelector('main').scrollTop }
-                location.hash = linkToText(showing.id, e.key)
-              },
+      places.length > 1 &&
+        h(
+          'button',
+          {
+            class: 'pages',
+            'aria-expanded': String(open.has(id)),
+            onclick: () => {
+              open.has(id) ? open.delete(id) : open.add(id)
+              render()
             },
-            'Show on page',
-          ),
-        places.length > 1 &&
-          h(
-            'button',
-            {
-              class: 'pages',
-              'aria-expanded': String(open.has(id)),
-              onclick: () => {
-                open.has(id) ? open.delete(id) : open.add(id)
-                render()
-              },
-            },
-            `Used in ${places.length} places`,
-          ),
-      ),
+          },
+          `Used in ${places.length} places`,
+        ),
       places.length === 0 && e.usages.length > 0 && h('div', { class: 'where' }, 'Used in code no page reaches'),
     ),
     editingThis ? inline.host : shownLocales().map((l) => textCell(e.values[l], l, () => openInline(id, e.key, l))),
+    showing &&
+      h(
+        'button',
+        {
+          class: 'show',
+          title: 'Show on page',
+          'aria-label': `Show ${e.key} on page`,
+          onclick: () => {
+            origins = { hash: location.hash, top: document.querySelector('main').scrollTop }
+            location.hash = linkToText(showing.id, e.key)
+          },
+        },
+        eye(),
+      ),
   )
   if (open.has(id) && places.length > 1)
     el.append(h('div', { class: 'usedon' }, places.map((p) => h('a', { href: linkTo(p) }, label(pages.get(p))))))
