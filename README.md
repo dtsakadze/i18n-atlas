@@ -37,6 +37,8 @@ You need Node 22 or newer, and a `tsconfig.json`.
 pnpm add -D github:dtsakadze/i18n-atlas
 ```
 
+There are no versions yet, so this takes the latest commit. Run it again to update.
+
 **2. Add `i18n-atlas.config.json`** next to your `package.json`. For JSON translations used as `t('home.title')`:
 
 ```json
@@ -182,8 +184,10 @@ Each language is served from its own local address (`en.localhost`, `de.localhos
 ```bash
 pnpm install
 pnpm dev      # compile on change
-pnpm test
+pnpm test     # also compiles
 ```
+
+`dist/` is committed so the package installs straight from GitHub, without a build step. Commit it together with changes in `src/`.
 
 | | |
 | --- | --- |

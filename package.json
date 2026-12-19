@@ -12,7 +12,6 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
-    "prepare": "tsc",
     "example": "tsc && cd examples/shop && node ../../dist/cli.js --port 4410",
     "test": "tsc && node --test test/*.test.mjs"
   },
