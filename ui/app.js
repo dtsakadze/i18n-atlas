@@ -336,7 +336,13 @@ async function renderPreview(p) {
     hint.hidden = !hasBlanks(next)
     if (hasBlanks(next)) return
     localStorage.setItem(`preview-path:${scan.name}:${p.id}`, next)
-    for (const pane of me.panes) pane.frame.src = origin(pane.locale) + toAppPath(pane.locale, next)
+    for (const pane of me.panes) {
+      // A new frame starts without history; changing `src` would add a Back step per language.
+      const frame = pane.frame.cloneNode()
+      frame.src = origin(pane.locale) + toAppPath(pane.locale, next)
+      pane.frame.replaceWith(frame)
+      pane.frame = frame
+    }
   }
   for (const locale of locales) {
     const frame = h('iframe', { title: `${p.path} in ${languageName(locale)}` })

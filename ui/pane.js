@@ -5,14 +5,14 @@ if (window.parent !== window) {
   const send = (message) => parent.postMessage({ source: 'i18n-atlas', ...message }, '*')
   const limit = () => document.documentElement.scrollHeight - innerHeight
 
-  // Only a person's own click moves the other panes, so redirects can't start a loop.
+  // Only a person's own click or Back/Forward moves the other panes, so redirects can't start a loop.
   const touch = () => sessionStorage.setItem(KEY, String(Date.now()))
   for (const type of ['pointerdown', 'keydown']) addEventListener(type, touch, true)
   let path = here()
-  const moved = () => {
+  const moved = (travelled) => {
     if (here() === path) return
     path = here()
-    if (Date.now() - Number(sessionStorage.getItem(KEY)) < 5000) send({ type: 'path', path })
+    if (travelled || Date.now() - Number(sessionStorage.getItem(KEY)) < 5000) send({ type: 'path', path })
   }
   for (const name of ['pushState', 'replaceState']) {
     const original = history[name]
@@ -22,9 +22,12 @@ if (window.parent !== window) {
       return result
     }
   }
-  addEventListener('popstate', moved)
-  addEventListener('hashchange', moved)
-  if (Date.now() - Number(sessionStorage.getItem(KEY)) < 5000) send({ type: 'path', path })
+  addEventListener('popstate', () => moved(true))
+  addEventListener('hashchange', () => moved(false))
+  const back = performance.getEntriesByType('navigation')[0]?.type === 'back_forward'
+  // Pages kept in memory come back without loading again.
+  addEventListener('pageshow', (e) => e.persisted && send({ type: 'path', path: here() }))
+  if (back || Date.now() - Number(sessionStorage.getItem(KEY)) < 5000) send({ type: 'path', path })
 
   let following = null
   addEventListener(
@@ -46,7 +49,8 @@ if (window.parent !== window) {
       scrollTo({ top, behavior: 'instant' })
     } else if (e.data.type === 'go' && typeof e.data.path === 'string' && e.data.path.startsWith('/') && e.data.path !== here()) {
       sessionStorage.removeItem(KEY)
-      location.assign(location.origin + e.data.path)
+      // No history step of its own: one Back must undo one click, in every language.
+      location.replace(location.origin + e.data.path)
     } else if (e.data.type === 'edit') setEditing(e.data.on)
     else if (e.data.type === 'mark') mark(e.data.ok)
   })
