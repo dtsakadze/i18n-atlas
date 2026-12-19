@@ -1,3 +1,4 @@
+import { componentId, componentsOf, sections } from '/components.js'
 import { match, pageFor } from '/match.js'
 
 const ISSUES = {
@@ -13,6 +14,9 @@ const $ = (id) => document.getElementById(id)
 let scan = null
 let entries = new Map()
 let pages = new Map()
+let components = new Map()
+/** What the sidebar lists: 'pages' or 'components'. */
+let browse = localStorage.getItem('browse') === 'components' ? 'components' : 'pages'
 let changed = new Set()
 let filter = null
 let query = ''
@@ -118,6 +122,8 @@ function row(e, usages, member, scope) {
   return el
 }
 
+const componentName = (c) => (c.component === 'Route' ? (pages.get([...c.pages, ...c.layouts][0])?.path ?? c.file) : c.component)
+
 const label = (p) => (p.kind === 'layout' ? `${p.path} (layout)` : p.path)
 
 const head = () =>
@@ -146,12 +152,13 @@ function block(b, scope) {
     )
   }
   if (!body.length) return null
-  const name = b.component === 'Route' ? 'Route options' : b.component
+  const name = b.component === 'Route' ? 'Page title' : b.component
+  const id = componentId(b)
   return h(
     'section',
     {},
-    h('h2', {}, name),
-    h('p', { class: 'path' }, [b.chain.length > 1 && `${b.chain.join(' → ')} · `, `${b.file}:${b.line}`]),
+    viewId() !== id && h('h2', {}, h('a', { href: linkTo(id) }, name)),
+    viewId() !== id && h('p', { class: 'path' }, [b.chain.length > 1 && `${b.chain.join(' → ')} · `, `${b.file}:${b.line}`]),
     head(),
     body,
   )
@@ -161,6 +168,7 @@ function block(b, scope) {
 
 function currentKeys(view) {
   if (view === 'all') return scan.entries
+  if (components.has(view)) return components.get(view).keys.map((k) => entries.get(k))
   const p = pages.get(view)
   const keys = new Set([p, ...p.layouts.map((l) => pages.get(l)).filter(Boolean)].flatMap((x) => x.keys))
   return [...keys].map((k) => entries.get(k))
@@ -170,8 +178,26 @@ function renderNav(view) {
   const link = (id, text, count) =>
     h('a', { href: linkTo(id, previewing() && canPreview(pages.get(id))), 'aria-current': view === id && 'page' }, h('span', {}, text), h('span', { class: 'count' }, String(count)))
   const of = (kind) => scan.pages.filter((p) => p.kind === kind)
+  const all = link('all', 'All texts', scan.entries.length)
+  const choose = (what) => () => {
+    browse = what
+    localStorage.setItem('browse', what)
+    renderNav(view)
+  }
+  $('browse').replaceChildren(
+    toggle('Pages', browse === 'pages', choose('pages')),
+    toggle('Components', browse === 'components', choose('components')),
+  )
+  if (browse === 'components')
+    return $('nav').replaceChildren(
+      all,
+      ...sections([...components.values()]).flatMap(([title, list]) => [
+        h('h2', {}, title),
+        ...list.map((c) => link(c.id, componentName(c), c.keys.length)),
+      ]),
+    )
   $('nav').replaceChildren(
-    link('all', 'All texts', scan.entries.length),
+    all,
     h('h2', {}, 'Pages'),
     ...of('page').map((p) => link(p.id, p.path, p.keys.length)),
     ...(of('layout').length ? [h('h2', {}, 'Layouts'), ...of('layout').map((p) => link(p.id, p.path, p.keys.length))] : []),
@@ -204,7 +230,7 @@ function renderFilters(list) {
 function render() {
   if (!scan) return
   let view = viewId()
-  if (view !== 'all' && !pages.has(view)) view = 'all'
+  if (view !== 'all' && !pages.has(view) && !components.has(view)) view = 'all'
   document.documentElement.style.setProperty('--langs', shownLocales().length)
   const list = currentKeys(view)
   renderNav(view)
@@ -232,6 +258,19 @@ function render() {
           scan.unresolved.map((u) => h('div', { class: 'group' }, h('code', {}, u.code), ` ${u.file}:${u.line}`)),
         ),
       )
+  } else if (components.has(view)) {
+    const c = components.get(view)
+    const places = [...c.layouts, ...c.pages].map((id) => pages.get(id))
+    $('title').textContent = c.component === 'Route' ? `Title of ${componentName(c)}` : c.component
+    $('subtitle').textContent = `${c.file}:${c.line}`
+    content.push(
+      places.length
+        ? h('div', { class: 'usedon places' }, h('span', { class: 'where' }, 'Used on'), places.map((p) => h('a', { href: linkTo(p.id) }, label(p))))
+        : h('p', { class: 'where places' }, 'No page reaches this code.'),
+    )
+    const body = block(c, c.id)
+    if (body) content.push(body)
+    else content.push(h('p', { class: 'empty' }, 'No texts match. Clear the search or filter to see all.'))
   } else {
     const p = pages.get(view)
     const layouts = p.layouts.map((l) => pages.get(l)).filter(Boolean)
@@ -571,6 +610,7 @@ async function load() {
   preview = state.preview
   entries = new Map(scan.entries.map((e) => [e.key, e]))
   pages = new Map(scan.pages.map((p) => [p.id, p]))
+  components = new Map(componentsOf(scan).map((c) => [c.id, c]))
   const texts = (e) => JSON.stringify(scan.locales.map((l) => e?.values[l]?.text))
   changed = before.size ? new Set(scan.entries.filter((e) => texts(e) !== texts(before.get(e.key))).map((e) => e.key)) : new Set()
   $('name').textContent = scan.name
@@ -589,6 +629,9 @@ events.onmessage = (e) => {
 }
 events.onerror = () => ($('status').textContent = 'Disconnected, retrying')
 addEventListener('hashchange', () => {
+  // Following a link shows its place in the matching list.
+  const view = viewId()
+  if (view !== 'all') browse = view.startsWith('component:') ? 'components' : 'pages'
   render()
   document.querySelector('main').scrollTop = 0
 })

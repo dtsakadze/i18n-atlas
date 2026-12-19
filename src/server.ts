@@ -12,6 +12,7 @@ const UI = fileURLToPath(new URL('../ui/', import.meta.url))
 const FILES: Record<string, [string, string]> = {
   '/': ['index.html', 'text/html'],
   '/app.js': ['app.js', 'text/javascript'],
+  '/components.js': ['components.js', 'text/javascript'],
   '/match.js': ['match.js', 'text/javascript'],
   '/style.css': ['style.css', 'text/css'],
 }

@@ -5,6 +5,7 @@ See which translations each page of your app uses, where each one appears, and h
 ![The cart page of the example app, with its texts in English and German](docs/page.jpg)
 
 - **Per page.** Every text a page can show, grouped by component, with the element and line it lands on.
+- **Or per component.** Switch the sidebar to components to go through shared texts once, with the pages that show each one.
 - **Side by side.** All languages next to each other. Show or hide any of them.
 - **Problems found for you.** Missing, empty and unused texts, keys that don't exist, variables that differ between languages.
 - **Live preview.** Your real running page in several languages at once, scrolling and navigating together.

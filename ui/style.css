@@ -22,6 +22,10 @@ aside { background: var(--side); border-right: 1px solid var(--line); overflow-y
 .brand { padding: 0 8px 12px; }
 .brand strong { display: block; font-size: 17px; }
 #status { color: var(--soft); font-size: 12px; }
+#browse { margin: 0 8px 10px; }
+#browse button { flex: 1; }
+h2 a { color: inherit; text-decoration-color: var(--line); text-underline-offset: 3px; }
+h2 a:hover { color: var(--accent); }
 nav h2 { margin: 16px 8px 4px; font-size: 12px; font-weight: 600; color: var(--soft); }
 nav a { display: flex; gap: 8px; justify-content: space-between; padding: 5px 8px; border-radius: 5px; color: inherit; text-decoration: none; font-size: 14px; }
 nav a span:first-child { overflow-wrap: anywhere; }
@@ -68,6 +72,7 @@ code { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .tag { display: inline-block; margin: 2px 6px 0 0; padding: 0 6px; border-radius: 3px; background: var(--warn-bg); color: var(--warn); font-size: 12px; }
 .pages { display: block; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12.5px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .usedon { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.places { margin-top: 16px; }
 .usedon a { color: var(--accent); }
 mark { background: var(--flash); color: inherit; }
 .empty { margin-top: 32px; color: var(--soft); }
