@@ -1,4 +1,4 @@
-import { componentId, componentsOf, sections } from '/components.js'
+import { componentId, componentsOf, pagesShowing, sections } from '/components.js'
 import { match, pageFor } from '/match.js'
 
 const ISSUES = {
@@ -176,7 +176,7 @@ function currentKeys(view) {
 
 function renderNav(view) {
   const link = (id, text, count) =>
-    h('a', { href: linkTo(id, previewing() && canPreview(pages.get(id))), 'aria-current': view === id && 'page' }, h('span', {}, text), h('span', { class: 'count' }, String(count)))
+    h('a', { href: linkTo(id, previewing() && !!placeOf(id)), 'aria-current': view === id && 'page' }, h('span', {}, text), h('span', { class: 'count' }, String(count)))
   const of = (kind) => scan.pages.filter((p) => p.kind === kind)
   const all = link('all', 'All texts', scan.entries.length)
   const choose = (what) => () => {
@@ -235,12 +235,13 @@ function render() {
   const list = currentKeys(view)
   renderNav(view)
   renderFilters(list)
-  const inPreview = previewing() && canPreview(pages.get(view))
+  const place = placeOf(view)
+  const inPreview = previewing() && !!place
   renderChoices(view, inPreview)
   for (const id of ['search', 'filters', 'content']) $(id).hidden = inPreview
   $('preview').hidden = !inPreview
   document.querySelector('main').classList.toggle('previewing', inPreview)
-  renderPreview(inPreview ? pages.get(view) : null)
+  renderPreview(inPreview ? place : null, components.get(view))
   const content = []
 
   if (view === 'all') {
@@ -303,6 +304,18 @@ function render() {
 /* ---------- preview ---------- */
 
 const canPreview = (p) => !!preview && p?.kind === 'page'
+/** Component -> the page picked to show it on. */
+const chosen = new Map()
+
+/** The page to open for a sidebar item. For a component: the picked one, else one that needs no address typed in. */
+function placeOf(view) {
+  if (pages.has(view)) return canPreview(pages.get(view)) ? pages.get(view) : null
+  const c = components.get(view)
+  // A page title is in the browser tab, not on the page.
+  if (!c || !preview || c.component === 'Route') return null
+  const options = pagesShowing(c, scan.pages)
+  return options.find((p) => p.id === chosen.get(view)) ?? options.find((p) => !hasBlanks(remembered(p))) ?? options[0] ?? null
+}
 const WIDTHS = { Phone: 390, Tablet: 820, Desktop: 1280 }
 let width = localStorage.getItem('preview-width') ?? 'Phone'
 if (!WIDTHS[width]) width = 'Phone'
@@ -313,12 +326,29 @@ let editing = false
 const toggle = (text, pressed, onclick) => h('button', { type: 'button', 'aria-pressed': String(pressed), onclick }, text)
 
 function renderChoices(view, inPreview) {
-  const p = pages.get(view)
-  $('views').hidden = !canPreview(p)
+  const place = placeOf(view)
+  const c = components.get(view)
+  $('views').hidden = !place
   $('views').replaceChildren(
     toggle('Texts', !inPreview, () => (location.hash = linkTo(view))),
-    toggle('Preview', inPreview, () => (location.hash = linkTo(view, true))),
+    toggle(c ? 'Show on page' : 'Preview', inPreview, () => (location.hash = linkTo(view, true))),
   )
+  const options = c && inPreview ? pagesShowing(c, scan.pages) : []
+  $('place').hidden = !options.length
+  if (options.length) {
+    const select = h(
+      'select',
+      {
+        onchange: (e) => {
+          chosen.set(view, e.target.value)
+          render()
+        },
+      },
+      options.map((p) => h('option', { value: p.id }, p.path)),
+    )
+    select.value = place.id
+    $('place').replaceChildren('On', select)
+  }
   $('languages').replaceChildren(
     ...scan.locales.map((l) =>
       toggle(languageName(l), shownLocales().includes(l), () => {
@@ -349,7 +379,25 @@ const fromAppPath = (locale, path) => {
 }
 const origin = (locale) => `http://${preview.hosts[locale]}:${location.port || 80}`
 
-async function renderPreview(p) {
+/** Asks every language to outline the component, or to stop. */
+function showComponent() {
+  current.shown = new Map()
+  const c = components.get(current.component)
+  current.note.textContent = ''
+  for (const x of current.panes) post(x, { type: 'show', name: c?.component ?? null })
+}
+
+function noteShown() {
+  const all = [...current.shown.values()]
+  const name = components.get(current.component)?.component
+  current.note.textContent = !all.some((s) => s.count)
+    ? `${name} is not on screen here. It may need a sign-in, other data, or an action such as opening a dialog.`
+    : all.some((s) => s.approximate)
+      ? `${name} was found by its texts, so an identical text elsewhere may be outlined too.`
+      : ''
+}
+
+async function renderPreview(p, c) {
   if (!p) {
     current = editor = null
     $('preview').replaceChildren()
@@ -357,10 +405,20 @@ async function renderPreview(p) {
   }
   const locales = shownLocales()
   const id = JSON.stringify([p.id, locales, width, preview])
-  if (current?.id === id) return
-  const path = current?.page === p.id ? current.path : remembered(p)
+  const component = c?.id ?? null
+  // Clicking around may have left the page that the next component is on.
+  const strayed =
+    !!current && current.component !== component && pageFor(current.path, scan.pages.filter((x) => x.kind === 'page'))?.id !== p.id
+  if (current?.id === id && !strayed) {
+    if (current.component !== component) {
+      current.component = component
+      showComponent()
+    }
+    return
+  }
+  const path = current?.page === p.id && !strayed ? current.path : remembered(p)
   const kept = editor && current?.page === p.id ? current.editor : null
-  const me = (current = { id, page: p.id, path, panes: [] })
+  const me = (current = { id, page: p.id, component, path, panes: [], shown: new Map(), note: h('p', { class: 'hint', role: 'status' }) })
 
   const input = h('input', { 'aria-label': 'Page address', value: path, spellcheck: 'false' })
   const hint = h('p', { class: 'hint', hidden: !hasBlanks(path) }, `Replace the variable part of ${p.path} with a real value, then press Open.`)
@@ -421,6 +479,7 @@ async function renderPreview(p) {
       ),
     ),
     hint,
+    me.note,
     panes,
     me.editor,
   )
@@ -458,7 +517,21 @@ addEventListener('message', (e) => {
     current.path = current.input.value = path
     for (const x of others) post(x, { type: 'go', path: toAppPath(x.locale, path) })
   }
-  if (e.data.type === 'ready') post(from, { type: 'edit', on: editing })
+  const c = components.get(current.component)
+  if (e.data.type === 'ready') {
+    post(from, { type: 'edit', on: editing })
+    post(from, { type: 'show', name: c?.component ?? null })
+  }
+  if (e.data.type === 'shown' && e.data.name === c?.component) {
+    current.shown.set(from.locale, { count: e.data.count, approximate: e.data.approximate })
+    noteShown()
+  }
+  if (e.data.type === 'texts' && e.data.name === c?.component) {
+    const own = c.keys.map((k) => entries.get(k)).filter(Boolean)
+    const all = new Set(c.keys)
+    const indexes = e.data.texts.flatMap((strings, i) => (match(strings, own, from.locale, all).length ? [i] : []))
+    post(from, { type: 'matched', round: e.data.round, indexes })
+  }
   if (e.data.type === 'hover') post(from, { type: 'mark', ok: find(e.data.strings, from.locale).length > 0 })
   if (e.data.type === 'pick') {
     if (isDirty()) return setNote('Save or close this text first.', true)
