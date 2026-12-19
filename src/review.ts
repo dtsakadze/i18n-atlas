@@ -19,18 +19,12 @@ export class ReviewError extends Error {}
  */
 export class Reviews {
   readonly file: string
-  /** File content before and after the last change made here. */
-  private last?: { before: string | null; after: string }
-
   constructor(root: string) {
     this.file = path.join(root, REVIEW_FILE)
   }
 
-  /** Null when reviews are not in use: there is no file yet. */
-  status(scan: Scan): Record<string, Record<string, Review>> | null {
-    const content = this.read()
-    if (content === null) return null
-    const approvals = parse(content, scan.sourceLocale)
+  status(scan: Scan): Record<string, Record<string, Review>> {
+    const approvals = this.read(scan.sourceLocale)
     return Object.fromEntries(
       scan.entries.map((e) => {
         const source = textOf(e.values[scan.sourceLocale])
@@ -52,12 +46,10 @@ export class Reviews {
     )
   }
 
-  /** Approves texts, or takes approval back. A text that changed since it was seen is skipped. Returns how many were set. */
-  set(scan: Scan, items: ReviewItem[], approved: boolean): number {
-    const before = this.read()
-    const approvals = before === null ? new Map() : parse(before, scan.sourceLocale)
+  /** Approves texts, or takes approval back. A text that changed since it was seen is skipped. */
+  set(scan: Scan, items: ReviewItem[], approved: boolean) {
+    const approvals = this.read(scan.sourceLocale)
     const entries = new Map(scan.entries.map((e) => [e.key, e]))
-    let count = 0
     for (const { key, locale, text } of items) {
       const values = entries.get(key)?.values
       const value = values?.[locale]
@@ -66,25 +58,13 @@ export class Reviews {
       if (approved) of.set(locale, { text, source: textOf(values[scan.sourceLocale]) })
       else of.delete(locale)
       approvals.set(key, of)
-      count++
     }
     for (const key of approvals.keys()) if (!entries.has(key)) approvals.delete(key)
-    const after = print(approvals, scan)
-    fs.writeFileSync(this.file, after)
-    this.last = { before, after }
-    return count
+    fs.writeFileSync(this.file, print(approvals, scan))
   }
 
-  /** Puts the file back as it was before the last change, unless something else changed it since. */
-  undo() {
-    if (!this.last || this.read() !== this.last.after) throw new ReviewError('This can no longer be undone.')
-    if (this.last.before === null) fs.rmSync(this.file)
-    else fs.writeFileSync(this.file, this.last.before)
-    this.last = undefined
-  }
-
-  private read(): string | null {
-    return fs.existsSync(this.file) ? fs.readFileSync(this.file, 'utf8') : null
+  private read(sourceLocale: string): Approvals {
+    return fs.existsSync(this.file) ? parse(fs.readFileSync(this.file, 'utf8'), sourceLocale) : new Map()
   }
 }
 

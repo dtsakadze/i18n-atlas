@@ -10,17 +10,11 @@ export class ReviewError extends Error {
  */
 export class Reviews {
     file;
-    /** File content before and after the last change made here. */
-    last;
     constructor(root) {
         this.file = path.join(root, REVIEW_FILE);
     }
-    /** Null when reviews are not in use: there is no file yet. */
     status(scan) {
-        const content = this.read();
-        if (content === null)
-            return null;
-        const approvals = parse(content, scan.sourceLocale);
+        const approvals = this.read(scan.sourceLocale);
         return Object.fromEntries(scan.entries.map((e) => {
             const source = textOf(e.values[scan.sourceLocale]);
             const reviews = {};
@@ -43,12 +37,10 @@ export class Reviews {
             return [e.key, reviews];
         }));
     }
-    /** Approves texts, or takes approval back. A text that changed since it was seen is skipped. Returns how many were set. */
+    /** Approves texts, or takes approval back. A text that changed since it was seen is skipped. */
     set(scan, items, approved) {
-        const before = this.read();
-        const approvals = before === null ? new Map() : parse(before, scan.sourceLocale);
+        const approvals = this.read(scan.sourceLocale);
         const entries = new Map(scan.entries.map((e) => [e.key, e]));
-        let count = 0;
         for (const { key, locale, text } of items) {
             const values = entries.get(key)?.values;
             const value = values?.[locale];
@@ -60,28 +52,14 @@ export class Reviews {
             else
                 of.delete(locale);
             approvals.set(key, of);
-            count++;
         }
         for (const key of approvals.keys())
             if (!entries.has(key))
                 approvals.delete(key);
-        const after = print(approvals, scan);
-        fs.writeFileSync(this.file, after);
-        this.last = { before, after };
-        return count;
+        fs.writeFileSync(this.file, print(approvals, scan));
     }
-    /** Puts the file back as it was before the last change, unless something else changed it since. */
-    undo() {
-        if (!this.last || this.read() !== this.last.after)
-            throw new ReviewError('This can no longer be undone.');
-        if (this.last.before === null)
-            fs.rmSync(this.file);
-        else
-            fs.writeFileSync(this.file, this.last.before);
-        this.last = undefined;
-    }
-    read() {
-        return fs.existsSync(this.file) ? fs.readFileSync(this.file, 'utf8') : null;
+    read(sourceLocale) {
+        return fs.existsSync(this.file) ? parse(fs.readFileSync(this.file, 'utf8'), sourceLocale) : new Map();
     }
 }
 /** What is compared: every outcome of a text that depends on a condition counts. */

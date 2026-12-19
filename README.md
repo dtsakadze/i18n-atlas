@@ -4,7 +4,7 @@ See which translations each page of your app uses, where each one appears, and h
 
 ![The cart page of the example app, with its texts in English and German](docs/page.jpg)
 
-- **Per page.** Every text a page can show, grouped by component, with the element and line it lands on.
+- **Per page.** Every text a page can show, grouped by component. Hover a key to see the element and line it lands on.
 - **Or per component.** Switch the sidebar to components to go through shared texts once, with the pages that show each one. **Show on page** opens a real page and outlines the component in every language. In React development builds the match is exact; elsewhere it goes by the component's texts. The eye icon next to each text does the same for that text. Anything not on screen (dialogs, errors, signed-in parts) is listed but can't be outlined.
 - **Side by side.** All languages next to each other. Show or hide any of them.
 - **Problems found for you.** Missing, empty and unused texts, keys that don't exist, variables that differ between languages.
@@ -161,14 +161,13 @@ In the **Texts** tab, click any text to edit it in place, in every shown languag
 
 ### Reviewing texts
 
-The dashboard asks once whether to keep track of reviews. **Review them all** starts with every text unreviewed. **Only new and changed ones** approves everything as it is now.
-
-- The tick next to each text approves it, per language. **To review** shows what's left, and **Approve all shown** approves everything on screen.
+- A dot in the sidebar marks pages and components with texts you haven't approved yet. Choose **To review** next to the search to see only those.
+- The tick next to each text approves it, per language. **Approve all** approves everything on screen.
 - If an approved text changes, it comes back for review with its old wording.
 - If the source language changes, its translations come back too.
 - Saving a text in the dashboard approves it.
 
-Approved texts are kept in `i18n-atlas.reviewed.json`. Commit it to share reviews with your team. Your app never loads it, and it needs no flags in your translation files. If AI works in your project, tell it to leave this file alone. To stop tracking reviews, delete the file.
+Approved texts are kept in `i18n-atlas.reviewed.json`. Commit it to share reviews with your team. Your app never loads it, and it needs no flags in your translation files. If AI works in your project, tell it to leave this file alone.
 
 ### Everything else
 

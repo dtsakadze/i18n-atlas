@@ -27,27 +27,30 @@ aside { background: var(--side); border-right: 1px solid var(--line); overflow-y
 h2 a { color: inherit; text-decoration-color: var(--line); text-underline-offset: 3px; }
 h2 a:hover { color: var(--accent); }
 nav h2 { margin: 16px 8px 4px; font-size: 12px; font-weight: 600; color: var(--soft); }
-nav a { display: flex; gap: 8px; justify-content: space-between; padding: 5px 8px; border-radius: 5px; color: inherit; text-decoration: none; font-size: 14px; }
+nav a { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 5px 8px; border-radius: 5px; color: inherit; text-decoration: none; font-size: 14px; }
 nav a span:first-child { overflow-wrap: anywhere; }
 nav a:hover { background: var(--line); }
 nav a[aria-current] { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
-.count { color: var(--soft); font-variant-numeric: tabular-nums; font-weight: 400; }
 
 main { overflow-y: auto; scroll-padding-top: 150px; }
 header { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); padding: 16px 24px 12px; }
 h1 { margin: 0; font-size: 22px; line-height: 1.3; overflow-wrap: anywhere; }
 #subtitle { margin: 0; color: var(--soft); font-size: 13px; }
+.heading { display: flex; gap: 16px; align-items: center; justify-content: space-between; }
+#approve { flex: none; padding: 7px 16px; border: 0; border-radius: 5px; background: var(--accent); color: var(--bg); font-size: 14px; font-weight: 600; cursor: pointer; }
+.find { display: flex; gap: 8px; flex: 0 1 auto; margin-left: auto; }
+#filter { width: 190px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; }
+.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 #search { width: 260px; max-width: 100%; padding: 5px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
-#filters { display: flex; flex-wrap: wrap; gap: 6px; }
-#filters button, .choice button, #preview button, .editor button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 5px; background: none; cursor: pointer; font-size: 13px; }
+.choice button, #preview button, .editor button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 5px; background: none; cursor: pointer; font-size: 13px; }
 .choice { display: flex; }
 .choice button { border-radius: 0; margin-left: -1px; }
 .choice button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; }
 .choice button:last-child { border-radius: 0 5px 5px 0; }
 .choice button:only-child { border-radius: 5px; }
 .choice button[aria-pressed='true'] { position: relative; }
-#filters button[aria-pressed='true'], .choice button[aria-pressed='true'], #preview button[aria-pressed='true'], .editor button[aria-pressed='true'] { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
+.choice button[aria-pressed='true'], #preview button[aria-pressed='true'], .editor button[aria-pressed='true'] { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
 #error { margin: 0; padding: 10px 24px; background: var(--warn-bg); color: var(--warn); white-space: pre-wrap; }
 
 #content { padding: 8px 24px 64px; }
@@ -70,7 +73,7 @@ code { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .text { border-radius: 3px; cursor: text; }
 .text:hover { background: var(--side); box-shadow: 0 0 0 4px var(--side); }
 .edit { margin-left: 8px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12.5px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; opacity: 0; }
-.row:hover .edit, .edit:focus-visible { opacity: 1; }
+.edit:focus-visible { opacity: 1; }
 .var { padding: 0 3px; border-radius: 3px; background: var(--accent-bg); color: var(--accent); font-size: 0.92em; }
 .none { color: var(--warn); }
 .tag { display: inline-block; margin: 2px 6px 0 0; padding: 0 6px; border-radius: 3px; background: var(--warn-bg); color: var(--warn); font-size: 12px; }
@@ -78,19 +81,13 @@ code { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .cell { position: relative; min-width: 0; padding-right: 30px; }
 .review { position: absolute; top: 2px; right: 0; display: flex; padding: 2px; border: 1.5px solid transparent; border-radius: 50%; background: none; color: var(--soft); cursor: pointer; opacity: 0; }
 .review svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.review.todo { border-color: var(--accent); color: var(--accent); opacity: 1; }
+.review.todo { border-color: var(--line); opacity: 1; }
 .review.todo svg { opacity: 0.35; }
-.review.todo:hover { background: var(--accent); color: var(--bg); }
+.review.todo:hover { border-color: var(--accent); background: var(--accent); color: var(--bg); }
 .review.todo:hover svg { opacity: 1; }
 .row:hover .review, .review:focus-visible { opacity: 1; }
 .was { color: var(--soft); font-size: 12.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .was del { text-decoration-color: var(--warn); }
-.counts { display: flex; gap: 8px; align-items: center; }
-nav .todo { padding: 0 6px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: 11.5px; font-weight: 600; line-height: 18px; font-variant-numeric: tabular-nums; }
-#filters .approve { border-color: var(--accent); color: var(--accent); }
-#start { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; color: var(--soft); font-size: 13px; }
-#start button, #toast button { padding: 3px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); cursor: pointer; font-size: 13px; }
-#toast { position: fixed; right: 20px; bottom: 20px; z-index: 5; display: flex; gap: 12px; align-items: center; padding: 8px 14px; border: 1px solid var(--accent); border-radius: 5px; background: var(--side); font-size: 14px; }
 .show { grid-column: -2 / -1; grid-row: 1; justify-self: end; align-self: start; display: flex; padding: 4px; border: 0; border-radius: 5px; background: none; color: var(--soft); cursor: pointer; opacity: 0.55; }
 .show svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .row:hover .show, .show:focus-visible { opacity: 1; }

@@ -96,15 +96,13 @@ export function startServer(root, port, log = () => { }) {
         return {};
     };
     const review = (body) => {
-        const { undo, items, approved } = parseReview(body);
+        const { items, approved } = parseReview(body);
         if (!state.scan || state.error)
             throw new ReviewError('The last scan failed. Fix that first.');
-        const count = undo ? 0 : reviews.set(state.scan, items, approved);
-        if (undo)
-            reviews.undo();
+        reviews.set(state.scan, items, approved);
         mine(reviews.file);
         publish();
-        return { count };
+        return {};
     };
     const server = http.createServer((req, res) => {
         const locale = preview.localeOf(req.headers.host);
@@ -180,14 +178,12 @@ function parseReview(body) {
     catch {
         throw new ReviewError('Not a valid review');
     }
-    if (data?.undo === true)
-        return { undo: true, approved: false, items: [] };
     const ok = typeof data?.approved === 'boolean' &&
         Array.isArray(data.items) &&
         data.items.every((i) => typeof i?.key === 'string' && typeof i.locale === 'string' && typeof i.text === 'string');
     if (!ok)
         throw new ReviewError('Not a valid review');
-    return { undo: false, approved: data.approved, items: data.items };
+    return data;
 }
 function watch(root, onChange, ignore) {
     let timer;

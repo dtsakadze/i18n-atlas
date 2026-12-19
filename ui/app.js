@@ -22,9 +22,10 @@ let filter = null
 let query = ''
 const open = new Set()
 let preview = null
-/** Key -> language -> review; null until reviewing is started. */
+/** Key -> language -> review; null when the reviews file can't be read. */
 let reviews = null
-let reviewError = null
+/** Problems the server reported with its last state. */
+let problems = []
 let hidden = new Set(JSON.parse(localStorage.getItem('hidden-languages') ?? '[]'))
 
 function h(tag, props = {}, ...children) {
@@ -104,7 +105,7 @@ function reviewMark(e, locale) {
       'data-locale': locale,
       onclick: (ev) => {
         ev.stopPropagation()
-        sendReview({ approved: !done, items: [{ key: e.key, locale }] })
+        sendReview(!done, [{ key: e.key, locale }])
       },
     },
     check(),
@@ -126,49 +127,24 @@ function reviewNote(e, locale) {
 
 const textToReview = (value) => (value.variants ? value.variants.map((v) => `[${v.when}] ${v.text}`).join('\n') : value.text)
 
-async function sendReview({ undo, approved, items = [] }) {
-  const body = undo ? { undo } : { approved, items: items.map((i) => ({ ...i, text: textToReview(entries.get(i.key).values[i.locale]) })) }
-  let result
+async function sendReview(approved, items) {
+  const body = { approved, items: items.map((i) => ({ ...i, text: textToReview(entries.get(i.key).values[i.locale]) })) }
   try {
     const res = await fetch('/api/review', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-    result = await res.json()
-    if (!result.error) await load()
+    const { error } = await res.json()
+    showProblems(error)
+    if (!error) await load()
   } catch {
-    result = { error: 'No answer from i18n-atlas. Is it still running?' }
+    showProblems('No answer from i18n-atlas. Is it still running?')
   }
-  if (result.error) return toast(result.error)
-  if (undo) return toast('Undone')
-  const n = result.count
-  const skipped = items.length - n
-  if (items.length)
-    toast(`${n} ${n === 1 ? 'text' : 'texts'} ${approved ? 'approved' : 'marked as not reviewed'}${skipped ? `, ${skipped} skipped because they just changed` : ''}`, n > 0)
 }
 
-let toastTimer
-function toast(text, canUndo = false) {
-  clearTimeout(toastTimer)
-  $('toast').hidden = false
-  $('toast').replaceChildren(text, canUndo ? h('button', { onclick: () => sendReview({ undo: true }) }, 'Undo') : '')
-  toastTimer = setTimeout(() => ($('toast').hidden = true), 8000)
-}
+const shownTodo = () => [...$('content').querySelectorAll('.review.todo')].filter((b) => b.checkVisibility())
 
 /** Approves what is on screen: not what a filter, a hidden language or a closed layout leaves out. */
-function approveShown() {
-  const items = new Map()
-  for (const b of $('content').querySelectorAll('.review.todo'))
-    if (b.checkVisibility()) items.set(JSON.stringify([b.dataset.key, b.dataset.locale]), { key: b.dataset.key, locale: b.dataset.locale })
-  if (items.size) sendReview({ approved: true, items: [...items.values()] })
-}
-
-/** Shown until the first choice, which creates the file reviews are kept in. */
-function renderStart() {
-  $('start').hidden = !!reviews || !!reviewError
-  const everything = () => scan.entries.flatMap((e) => scan.locales.filter((l) => e.values[l]).map((locale) => ({ key: e.key, locale })))
-  $('start').replaceChildren(
-    h('span', {}, 'Keep track of which texts you have reviewed?'),
-    h('button', { onclick: () => sendReview({ approved: true, items: [] }) }, 'Review them all'),
-    h('button', { onclick: () => sendReview({ approved: true, items: everything() }) }, 'Only new and changed ones'),
-  )
+function approveAll() {
+  const items = new Map(shownTodo().map(({ dataset: { key, locale } }) => [JSON.stringify([key, locale]), { key, locale }]))
+  sendReview(true, [...items.values()])
 }
 
 function textCell(value, locale, onedit) {
@@ -209,9 +185,8 @@ function row(e, usages, member, scope) {
     h(
       'div',
       {},
-      h('code', {}, highlight(e.key)),
+      h('code', { title: where.join('\n') || undefined }, highlight(e.key)),
       !editingThis && h('button', { class: 'edit', 'aria-label': `Edit ${e.key}`, onclick: () => openInline(id, e.key) }, 'Edit'),
-      where.map((w) => h('div', { class: 'where' }, w)),
       tags.length > 0 && h('div', {}, tags.map((i) => h('span', { class: 'tag' }, i === 'same' && scan.locales.length > 2 ? 'Same as source' : ISSUES[i]))),
       places.length > 1 &&
         h(
@@ -259,7 +234,7 @@ const componentName = (c) => (c.component === 'Route' ? (pages.get([...c.pages, 
 const label = (p) => (p.kind === 'layout' ? `${p.path} (layout)` : p.path)
 
 const head = () =>
-  h('div', { class: 'row head' }, h('div', {}, 'Key and place'), shownLocales().map((l) => h('div', {}, languageName(l))))
+  h('div', { class: 'row head' }, h('div', {}, 'Key'), shownLocales().map((l) => h('div', {}, languageName(l))))
 
 /** One component: exact texts in code order; runtime-picked ones under their pattern. */
 function block(b, scope) {
@@ -279,7 +254,7 @@ function block(b, scope) {
     if (!rows.length) continue
     const where = [...new Set(usages.map((u) => `${u.slot}, line ${u.line}`))].join('; ')
     body.push(
-      h('div', { class: 'group' }, `Shows one of ${usages[0].keys.length}, picked at runtime: `, h('code', {}, pattern), ` (${where})`),
+      h('div', { class: 'group', title: `${pattern}\n${where}` }, 'Shows one of these'),
       ...rows.map((k) => row(entries.get(k), [], true, `${scope}|${componentId(b)}|${pattern}`)),
     )
   }
@@ -289,8 +264,7 @@ function block(b, scope) {
   return h(
     'section',
     {},
-    viewId() !== id && h('h2', {}, h('a', { href: linkTo(id) }, name)),
-    viewId() !== id && h('p', { class: 'path' }, [b.chain.length > 1 && `${b.chain.join(' → ')} · `, `${b.file}:${b.line}`]),
+    viewId() !== id && h('h2', {}, h('a', { href: linkTo(id), title: [b.chain.length > 1 && b.chain.join(' → '), `${b.file}:${b.line}`].filter(Boolean).join('\n') }, name)),
     head(),
     body,
   )
@@ -307,13 +281,17 @@ function currentKeys(view) {
 }
 
 function renderNav(view) {
-  const link = (id, text, count) => {
-    const keys = id === 'all' ? scan.entries : (pages.get(id) ?? components.get(id)).keys.map((k) => entries.get(k))
-    const todo = reviews ? keys.filter(needsReview).length : 0
-    return h('a', { href: linkTo(id, previewing() && !!placeOf(id)), 'aria-current': view === id && 'page' }, h('span', {}, text), h('span', { class: 'counts' }, todo > 0 && h('span', { class: 'todo', title: `${todo} to review` }, String(todo)), h('span', { class: 'count' }, String(count))))
+  const link = (id, text) => {
+    const list = id === 'all' ? scan.entries : (pages.get(id) ?? components.get(id)).keys.map((k) => entries.get(k))
+    return h(
+      'a',
+      { href: linkTo(id, previewing() && !!placeOf(id)), 'aria-current': view === id && 'page' },
+      h('span', {}, text),
+      list.some(needsReview) && h('span', { class: 'dot', role: 'img', 'aria-label': 'Has texts to review', title: 'Has texts to review' }),
+    )
   }
   const of = (kind) => scan.pages.filter((p) => p.kind === kind)
-  const all = link('all', 'All texts', scan.entries.length)
+  const all = link('all', 'All texts')
   const choose = (what) => () => {
     browse = what
     localStorage.setItem('browse', what)
@@ -328,7 +306,7 @@ function renderNav(view) {
       all,
       ...sections([...components.values()]).flatMap(([title, list]) => [
         h('h2', {}, title),
-        ...list.map((c) => link(c.id, componentName(c), c.keys.length)),
+        ...list.map((c) => link(c.id, componentName(c))),
       ]),
     )
   $('nav').replaceChildren(
@@ -343,24 +321,13 @@ function renderFilters(list) {
   const count = (f) => list.filter((e) => fits(e, f)).length
   const names = { review: 'To review', ...ISSUES, shared: 'On several pages' }
   if (scan.locales.length > 2) names.same = 'Same as source'
-  $('filters').replaceChildren(
+  $('filter').replaceChildren(
+    h('option', { value: '' }, 'Show all'),
     ...Object.entries(names)
       .filter(([f]) => count(f) > 0 || filter === f)
-      .map(([f, name]) =>
-        h(
-          'button',
-          {
-            'aria-pressed': String(filter === f),
-            onclick: () => {
-              filter = filter === f ? null : f
-              render()
-            },
-          },
-          `${name} ${count(f)}`,
-        ),
-      ),
-    count('review') > 0 ? h('button', { class: 'approve', onclick: approveShown }, 'Approve all shown') : '',
+      .map(([f, name]) => h('option', { value: f }, `${name} (${count(f)})`)),
   )
+  $('filter').value = filter ?? ''
 }
 
 function render() {
@@ -377,8 +344,7 @@ function render() {
   const place = placeOf(view)
   const inPreview = previewing() && !!place
   renderChoices(view, inPreview)
-  renderStart()
-  for (const id of ['search', 'filters', 'content']) $(id).hidden = inPreview
+  for (const id of ['search', 'filter', 'content']) $(id).hidden = inPreview
   $('preview').hidden = !inPreview
   document.querySelector('main').classList.toggle('previewing', inPreview)
   renderPreview(inPreview ? place : null, entries.has(textId()) ? `text:${textId()}` : components.has(view) ? view : null)
@@ -411,7 +377,7 @@ function render() {
     )
     const body = block(c, c.id)
     if (body) content.push(body)
-    else content.push(h('p', { class: 'empty' }, 'No texts match. Clear the search or filter to see all.'))
+    else content.push(h('p', { class: 'empty' }, filter === 'review' && !query ? 'Nothing left to review here.' : 'No texts match. Clear the search or filter to see all.'))
   } else {
     const p = pages.get(view)
     const layouts = p.layouts.map((l) => pages.get(l)).filter(Boolean)
@@ -429,7 +395,10 @@ function render() {
           {
             class: 'layout',
             open: open.has(id) || !!filter || !!query,
-            ontoggle: (ev) => (ev.target.open ? open.add(id) : open.delete(id)),
+            ontoggle: (ev) => {
+              ev.target.open ? open.add(id) : open.delete(id)
+              $('approve').hidden = !shownTodo().length
+            },
           },
           h('summary', {}, `From the layout: ${l.path} (${l.keys.length})`),
           blocks,
@@ -437,8 +406,9 @@ function render() {
       )
     }
   }
-  if (!content.length) content.push(h('p', { class: 'empty' }, 'No texts match. Clear the search or filter to see all.'))
+  if (!content.length) content.push(h('p', { class: 'empty' }, filter === 'review' && !query ? 'Nothing left to review here.' : 'No texts match. Clear the search or filter to see all.'))
   $('content').replaceChildren(...content)
+  $('approve').hidden = inPreview || !shownTodo().length
   if (typing?.isConnected) typing.focus({ preventScroll: true })
   if (mark) [...$('content').querySelectorAll('.review')].find((b) => b.dataset.key === mark.key && b.dataset.locale === mark.locale)?.focus({ preventScroll: true })
 }
@@ -861,8 +831,6 @@ async function saveEditor(me, button) {
   me.saving = true
   button.disabled = true
   setNote(me, 'Saving')
-  // Its Undo would now take back this save's approval instead.
-  $('toast').hidden = true
   const edits = me.fields
     .filter((f) => f.input.value !== f.was)
     .map((f) => ({ locale: f.locale, variant: f.variant, text: f.input.value, was: f.was }))
@@ -899,6 +867,12 @@ async function saveEditor(me, button) {
 
 /* ---------- live updates ---------- */
 
+function showProblems(extra) {
+  const all = [...problems, extra].filter(Boolean)
+  $('error').hidden = !all.length
+  $('error').textContent = all.join('\n')
+}
+
 let last = ''
 
 async function load() {
@@ -906,20 +880,17 @@ async function load() {
   const state = JSON.parse(raw)
   // A save asks for the new state itself, and then hears about it again.
   if (raw === last) {
-    if (state.scan) $('status').textContent = `Live, scanned in ${state.ms} ms`
+    $('status').textContent = ''
     return
   }
   last = raw
-  const problems = [state.error && `Scan failed, showing the last good one. ${state.error}`, state.reviewError].filter(Boolean)
-  $('error').hidden = !problems.length
-  $('error').textContent = problems.join('\n')
+  problems = [state.error && `Scan failed, showing the last good one. ${state.error}`, state.reviewError].filter(Boolean)
+  showProblems()
   if (!state.scan) return
   const before = entries
   scan = state.scan
   preview = state.preview
   reviews = state.reviews
-  reviewError = state.reviewError
-  if (!reviews && filter === 'review') filter = null
   entries = new Map(scan.entries.map((e) => [e.key, e]))
   pages = new Map(scan.pages.map((p) => [p.id, p]))
   components = new Map(componentsOf(scan).map((c) => [c.id, c]))
@@ -935,13 +906,13 @@ async function load() {
   document.title = `${scan.name} texts`
   render()
   changed = new Set()
-  $('status').textContent = `Live, scanned in ${state.ms} ms`
+  $('status').textContent = ''
 }
 
 let shown = -1
 const events = new EventSource('/api/events')
 events.onmessage = (e) => {
-  if (Number(e.data) === shown) return void ($('status').textContent = 'Live')
+  if (Number(e.data) === shown) return void ($('status').textContent = '')
   shown = Number(e.data)
   load()
 }
@@ -957,6 +928,11 @@ addEventListener('hashchange', () => {
   const back = origins && !previewing() && location.hash === origins.hash
   document.querySelector('main').scrollTop = back ? origins.top : 0
   if (!previewing()) origins = null
+})
+$('approve').addEventListener('click', approveAll)
+$('filter').addEventListener('change', (e) => {
+  filter = e.target.value || null
+  render()
 })
 $('search').addEventListener('input', (e) => {
   query = e.target.value.trim()

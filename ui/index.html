@@ -16,21 +16,26 @@
     <main>
       <p id="error" role="alert" hidden></p>
       <header>
-        <h1 id="title"></h1>
-        <p id="subtitle"></p>
+        <div class="heading">
+          <div>
+            <h1 id="title"></h1>
+            <p id="subtitle"></p>
+          </div>
+          <button id="approve" type="button" hidden>Approve all</button>
+        </div>
         <div class="tools">
           <div id="views" class="choice" role="group" aria-label="View"></div>
           <label id="place" hidden></label>
           <div id="languages" class="choice" role="group" aria-label="Languages"></div>
-          <input id="search" type="search" placeholder="Search texts and keys" aria-label="Search texts and keys" />
-          <div id="filters" role="group" aria-label="Filters"></div>
+          <div class="find">
+            <input id="search" type="search" placeholder="Search" aria-label="Search texts and keys" />
+            <select id="filter" aria-label="Show"></select>
+          </div>
         </div>
-        <div id="start" hidden></div>
       </header>
       <div id="content"></div>
       <div id="preview" hidden></div>
     </main>
-    <div id="toast" role="status" hidden></div>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

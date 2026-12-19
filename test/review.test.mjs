@@ -24,15 +24,13 @@ function setup(t) {
 const EN = { key: 'cart.title', locale: 'en', text: 'Your cart' }
 const DE = { key: 'cart.title', locale: 'de', text: 'Dein Warenkorb' }
 
-test('reviews: off without a file, then new until approved', (t) => {
-  const { dir, read } = setup(t)
+test('reviews: everything is new until approved', (t) => {
+  const { dir, file, read } = setup(t)
   const reviews = new Reviews(dir)
   const scan = new Scanner(dir).scan()
-  assert.equal(reviews.status(scan), null)
-  assert.equal(reviews.set(scan, [], true), 0)
-  assert.equal(read(), '{}\n')
   assert.deepEqual(reviews.status(scan)['cart.title'], { en: { status: 'new' }, de: { status: 'new' } })
-  assert.equal(reviews.set(scan, [EN, DE, { key: 'nope', locale: 'en', text: '' }, { ...EN, text: 'Old text on screen' }], true), 2)
+  assert.equal(fs.existsSync(file), false)
+  reviews.set(scan, [EN, DE, { key: 'nope', locale: 'en', text: '' }, { ...EN, text: 'Old text on screen' }], true)
   assert.equal(read(), '{\n  "cart.title": { "en": "Your cart", "de": "Dein Warenkorb" }\n}\n')
   assert.deepEqual(reviews.status(scan)['cart.title'], { en: { status: 'reviewed' }, de: { status: 'reviewed' } })
 })
@@ -74,22 +72,6 @@ test('reviews: a translation can be approved before its source', (t) => {
   assert.deepEqual(reviews.status(scan)['cart.title'], { en: { status: 'new' }, de: { status: 'reviewed' } })
 })
 
-test('reviews: undo, but not over a change made elsewhere', (t) => {
-  const { dir, file, read } = setup(t)
-  const reviews = new Reviews(dir)
-  const scan = new Scanner(dir).scan()
-  reviews.set(scan, [EN], true)
-  const before = read()
-  reviews.set(scan, [DE], true)
-  reviews.undo()
-  assert.equal(read(), before)
-  assert.throws(() => reviews.undo(), /no longer/)
-  reviews.set(scan, [DE], true)
-  fs.writeFileSync(file, '{}')
-  assert.throws(() => reviews.undo(), /no longer/)
-  assert.equal(read(), '{}')
-})
-
 test('reviews: texts that are gone are dropped; a broken file is never overwritten', (t) => {
   const { dir, file, read } = setup(t)
   const reviews = new Reviews(dir)
@@ -119,13 +101,10 @@ test('server: reviews through the dashboard, and saving a text approves it', asy
     })
     return { status: res.status, ...(await res.json()) }
   }
-  assert.equal(state.reviews, null)
-  // Saving a text does not start reviews by itself.
-  await post('/api/edit', { key: 'cart.empty', edits: [{ locale: 'en', variant: 0, text: 'Nothing here.', was: 'Your cart is empty.' }] })
-  assert.equal(state.reviews, null)
+  assert.equal(state.reviews['cart.title'].en.status, 'new')
   assert.equal((await post('/api/review', { approved: true, items: [EN] }, 'http://evil.test')).status, 403)
   assert.equal((await post('/api/review', { approved: 'yes', items: [] })).status, 409)
-  assert.deepEqual(await post('/api/review', { approved: true, items: [EN, DE] }), { status: 200, error: null, count: 2 })
+  assert.deepEqual(await post('/api/review', { approved: true, items: [EN, DE] }), { status: 200, error: null })
   assert.equal(state.reviews['cart.title'].de.status, 'reviewed')
   await post('/api/edit', { key: 'cart.title', edits: [{ locale: 'en', variant: 0, text: 'Basket', was: 'Your cart' }] })
   assert.equal(state.reviews['cart.title'].en.status, 'reviewed')
@@ -133,6 +112,4 @@ test('server: reviews through the dashboard, and saving a text approves it', asy
   assert.match(read(), /"en": "Basket"/)
   await post('/api/review', { approved: false, items: [{ ...EN, text: 'Basket' }] })
   assert.equal(state.reviews['cart.title'].en.status, 'new')
-  await post('/api/review', { undo: true })
-  assert.equal(state.reviews['cart.title'].en.status, 'reviewed')
 })
