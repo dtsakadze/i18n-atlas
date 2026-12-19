@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 import { ConfigError, localesOf } from './config.js'
+import { type Span, spanOf } from './edit.js'
 import type { Config, JsonMessages, TypeScriptMessages, Value } from './types.js'
 
 export type Messages = {
@@ -10,6 +11,8 @@ export type Messages = {
   /** Dictionary syntax node -> key. How typed access is traced back to a text. */
   keyOfNode: Map<ts.Node, string>
   files: Set<string>
+  /** locale -> key -> where each variant is written; undefined if it can't be written back */
+  spans: Map<string, Map<string, (Span | undefined)[]>>
 }
 
 export const join = (a: string, b: string) => (a ? `${a}.${b}` : b)
@@ -37,7 +40,7 @@ export function readMessages(root: string, config: Config, program: ts.Program):
 }
 
 function readTypeScript(root: string, config: Config, messages: TypeScriptMessages, program: ts.Program): Messages {
-  const result: Messages = { byLocale: new Map(), keyOfNode: new Map(), files: new Set() }
+  const result: Messages = { byLocale: new Map(), keyOfNode: new Map(), files: new Set(), spans: new Map() }
   const checker = program.getTypeChecker()
   for (const locale of localesOf(config)) {
     const { file, export: name } = messages.locales[locale]!
@@ -48,16 +51,20 @@ function readTypeScript(root: string, config: Config, messages: TypeScriptMessag
     const init = symbol && initializerOf(symbol, checker)
     if (!init) throw new ConfigError(`${file} has no exported object "${name}"`)
     const values = new Map<string, Value>()
-    new Reader(root, values, result, checker).read(init, '')
+    const spans = new Map()
+    result.spans.set(locale, spans)
+    new Reader(root, values, spans, result, checker).read(init, '')
     result.byLocale.set(locale, values)
   }
   return result
 }
 
 function readJson(root: string, config: Config, messages: JsonMessages): Messages {
-  const result: Messages = { byLocale: new Map(), keyOfNode: new Map(), files: new Set() }
+  const result: Messages = { byLocale: new Map(), keyOfNode: new Map(), files: new Set(), spans: new Map() }
   for (const locale of localesOf(config)) {
     const values = new Map<string, Value>()
+    const spans = new Map()
+    result.spans.set(locale, spans)
     const pattern = messages.path.replaceAll('{locale}', locale)
     const files: { file: string; ns: string }[] = []
     if (pattern.includes('{ns}')) {
@@ -73,7 +80,7 @@ function readJson(root: string, config: Config, messages: JsonMessages): Message
     for (const { file, ns } of files) {
       const source = ts.parseJsonText(file, fs.readFileSync(file, 'utf8'))
       const top = source.statements[0]?.expression
-      if (top) new Reader(root, values, result).read(top, ns, source)
+      if (top) new Reader(root, values, spans, result).read(top, ns, source)
     }
     result.byLocale.set(locale, values)
   }
@@ -93,6 +100,7 @@ class Reader {
   constructor(
     private root: string,
     private values: Map<string, Value>,
+    private spans: Map<string, (Span | undefined)[]>,
     private result: Messages,
     private checker?: ts.TypeChecker,
   ) {}
@@ -140,9 +148,13 @@ class Reader {
     const fn = ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isMethodDeclaration(node) ? node : undefined
     const names = fn ? fn.parameters.map((p) => p.name.getText(source)) : []
     const body = fn ? returned(fn) : (node as ts.Expression)
-    const variants = body
-      ? render(body, '', source)
-      : [{ when: '', text: node.getText(source) }]
+    const rendered: Variant[] = body ? render(body, '', source) : [{ when: '', text: node.getText(source) }]
+    const variants = rendered.map(({ when, text }) => ({ when, text }))
+    const simple = fn ? fn.parameters.flatMap((p) => (ts.isIdentifier(p.name) ? [p.name.text] : [])) : []
+    const spans = rendered.map(
+      (v) => v.node && spanOf(v.node, source, v.text, [...new Set([...simple, ...expressions(v.node, source)])], !this.checker),
+    )
+    this.spans.set(key, spans)
     const params = new Set<string>()
     if (fn) {
       const visit = (n: ts.Node) => {
@@ -157,6 +169,7 @@ class Reader {
       text: variants.map((v) => v.text).join(' / '),
       ...(variants.length > 1 && { variants }),
       params: [...params].sort(),
+      editable: spans.every((s) => s !== undefined),
       file: path.relative(this.root, source.fileName),
       line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
     })
@@ -178,12 +191,16 @@ function returned(fn: ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclar
   return only && ts.isReturnStatement(only) ? only.expression : undefined
 }
 
-type Variant = { when: string; text: string }
+/** `node` is set when the text comes from that one literal, so it can be rewritten in place. */
+type Variant = { when: string; text: string; node?: ts.Expression }
+
+const expressions = (node: ts.Expression, source: ts.SourceFile) =>
+  ts.isTemplateExpression(node) ? node.templateSpans.map((s) => s.expression.getText(source)) : []
 
 /** Turns an expression into the text(s) it can produce. */
 function render(expr: ts.Expression, when: string, source: ts.SourceFile): Variant[] {
   const node = unwrap(expr)
-  if (ts.isStringLiteralLike(node)) return [{ when, text: node.text }]
+  if (ts.isStringLiteralLike(node)) return [{ when, text: node.text, node }]
   if (ts.isConditionalExpression(node)) {
     const test = node.condition.getText(source)
     const and = (s: string) => (when ? `${when}, ${s}` : s)
@@ -201,6 +218,13 @@ function render(expr: ts.Expression, when: string, source: ts.SourceFile): Varia
     out = out.flatMap((o) =>
       options.map((p) => ({ when: [o.when, p.when].filter(Boolean).join(', '), text: o.text + p.text })),
     )
+  }
+  if (out.length === 1 && ts.isTemplateExpression(node)) {
+    const names = expressions(node, source)
+    const fixed = [node.head.text, ...node.templateSpans.map((s) => s.literal.text)]
+    const plain = fixed[0] + names.map((n, i) => `{${n}}${fixed[i + 1]}`).join('')
+    // Skip the odd text where `{name}` could mean either the value or those literal characters.
+    if (plain === out[0]!.text && !fixed.some((f) => names.some((n) => f.includes(`{${n}}`)))) out[0]!.node = node
   }
   return out
 }

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 import { ConfigError, loadConfig, localesOf } from './config.js'
+import { applyEdits, type Edit, EditError } from './edit.js'
 import { type Messages, readMessages } from './messages.js'
 import { findRoutes, Graph } from './pages.js'
 import type { Block, Config, Entry, Issue, Page, Scan, Usage, Value } from './types.js'
@@ -10,6 +11,7 @@ import { findUsages, type FoundUsage, KeyIndex, topLevel } from './usages.js'
 /** Keeps the parsed program between scans, so a re-scan only re-reads changed files. */
 export class Scanner {
   private program?: ts.Program
+  private messages?: Messages
   private cache = new Map<string, { stamp: string; file: ts.SourceFile }>()
 
   constructor(readonly root: string) {}
@@ -19,6 +21,7 @@ export class Scanner {
     const program = this.load(config)
     const checker = program.getTypeChecker()
     const messages = readMessages(this.root, config, program)
+    this.messages = messages
     const include = includeDirs(this.root, config)
     const files = program
       .getSourceFiles()
@@ -43,6 +46,12 @@ export class Scanner {
       pages,
       unresolved,
     }
+  }
+
+  /** Writes new texts into the translation files. Returns the files it changed. */
+  edit(key: string, edits: Edit[]): string[] {
+    if (!this.messages) throw new EditError('No scan yet.')
+    return applyEdits(this.messages.spans, key, edits)
   }
 
   private load(config: Config): ts.Program {

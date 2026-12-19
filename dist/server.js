@@ -3,12 +3,14 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG_FILE, loadConfig, localesOf } from './config.js';
+import { EditError } from './edit.js';
 import { Preview, previewHost } from './preview.js';
 import { includeDirs, Scanner } from './scan.js';
 const UI = fileURLToPath(new URL('../ui/', import.meta.url));
 const FILES = {
     '/': ['index.html', 'text/html'],
     '/app.js': ['app.js', 'text/javascript'],
+    '/match.js': ['match.js', 'text/javascript'],
     '/style.css': ['style.css', 'text/css'],
 };
 export function startServer(root, port, log = () => { }) {
@@ -41,7 +43,32 @@ export function startServer(root, port, log = () => { }) {
             c.write(`data: ${state.version}\n\n`);
     };
     rescan();
-    const stopWatching = watch(root, rescan);
+    /** Files this server just wrote and already re-scanned. */
+    const own = new Map();
+    const stopWatching = watch(root, rescan, (file) => own.get(file) === fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs);
+    const edit = async (req, res) => {
+        const reply = (status, error) => {
+            res.writeHead(status, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ error: error ?? null }));
+        };
+        // Only the dashboard may write: not other sites, and not the app inside a preview.
+        if (req.headers.origin !== `http://${req.headers.host}` || req.headers['content-type'] !== 'application/json')
+            return reply(403, 'Not allowed');
+        let body = '';
+        for await (const chunk of req.setEncoding('utf8'))
+            if ((body += chunk).length > 200_000)
+                return reply(413, 'Too long');
+        try {
+            const { key, edits } = parseEdit(body);
+            for (const file of scanner.edit(key, edits))
+                own.set(file, fs.statSync(file).mtimeMs);
+        }
+        catch (e) {
+            return reply(e instanceof EditError ? 409 : 500, e.message);
+        }
+        rescan();
+        reply(200);
+    };
     const server = http.createServer((req, res) => {
         const locale = preview.localeOf(req.headers.host);
         if (locale)
@@ -51,6 +78,8 @@ export function startServer(root, port, log = () => { }) {
             return void res.writeHead(403).end();
         preview.remember(req);
         const url = new URL(req.url ?? '/', 'http://localhost').pathname;
+        if (url === '/api/edit' && req.method === 'POST')
+            return void edit(req, res).catch(() => res.destroy());
         if (url === '/api/state') {
             res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
             return void res.end(JSON.stringify(state));
@@ -89,7 +118,22 @@ export function startServer(root, port, log = () => { }) {
         },
     };
 }
-function watch(root, onChange) {
+function parseEdit(body) {
+    let data;
+    try {
+        data = JSON.parse(body);
+    }
+    catch {
+        throw new EditError('Not a valid edit');
+    }
+    const ok = typeof data?.key === 'string' &&
+        Array.isArray(data.edits) &&
+        data.edits.every((e) => typeof e?.locale === 'string' && Number.isInteger(e.variant) && typeof e.text === 'string' && typeof e.was === 'string');
+    if (!ok)
+        throw new EditError('Not a valid edit');
+    return data;
+}
+function watch(root, onChange, ignore) {
     let timer;
     const changed = () => {
         clearTimeout(timer);
@@ -108,7 +152,7 @@ function watch(root, onChange) {
     }
     const watchers = [...targets]
         .filter((d) => d !== root && fs.existsSync(d))
-        .map((d) => fs.watch(d, { recursive: true }, (_, f) => /\.(tsx?|jsx?|json)$/.test(f ?? '') && changed()));
+        .map((d) => fs.watch(d, { recursive: true }, (_, f) => f && /\.(tsx?|jsx?|json)$/.test(f) && !ignore(path.join(d, f)) && changed()));
     watchers.push(fs.watch(root, (_, f) => (f === CONFIG_FILE || /^tsconfig.*\.json$/.test(f ?? '')) && changed()));
     return () => {
         clearTimeout(timer);

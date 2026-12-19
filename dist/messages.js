@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import { ConfigError, localesOf } from './config.js';
+import { spanOf } from './edit.js';
 export const join = (a, b) => (a ? `${a}.${b}` : b);
 export function unwrap(node) {
     while (ts.isParenthesizedExpression(node) ||
@@ -21,7 +22,7 @@ export function readMessages(root, config, program) {
         : readJson(root, config, config.messages);
 }
 function readTypeScript(root, config, messages, program) {
-    const result = { byLocale: new Map(), keyOfNode: new Map(), files: new Set() };
+    const result = { byLocale: new Map(), keyOfNode: new Map(), files: new Set(), spans: new Map() };
     const checker = program.getTypeChecker();
     for (const locale of localesOf(config)) {
         const { file, export: name } = messages.locales[locale];
@@ -34,15 +35,19 @@ function readTypeScript(root, config, messages, program) {
         if (!init)
             throw new ConfigError(`${file} has no exported object "${name}"`);
         const values = new Map();
-        new Reader(root, values, result, checker).read(init, '');
+        const spans = new Map();
+        result.spans.set(locale, spans);
+        new Reader(root, values, spans, result, checker).read(init, '');
         result.byLocale.set(locale, values);
     }
     return result;
 }
 function readJson(root, config, messages) {
-    const result = { byLocale: new Map(), keyOfNode: new Map(), files: new Set() };
+    const result = { byLocale: new Map(), keyOfNode: new Map(), files: new Set(), spans: new Map() };
     for (const locale of localesOf(config)) {
         const values = new Map();
+        const spans = new Map();
+        result.spans.set(locale, spans);
         const pattern = messages.path.replaceAll('{locale}', locale);
         const files = [];
         if (pattern.includes('{ns}')) {
@@ -61,7 +66,7 @@ function readJson(root, config, messages) {
             const source = ts.parseJsonText(file, fs.readFileSync(file, 'utf8'));
             const top = source.statements[0]?.expression;
             if (top)
-                new Reader(root, values, result).read(top, ns, source);
+                new Reader(root, values, spans, result).read(top, ns, source);
         }
         result.byLocale.set(locale, values);
     }
@@ -81,11 +86,13 @@ function initializerOf(symbol, checker) {
 class Reader {
     root;
     values;
+    spans;
     result;
     checker;
-    constructor(root, values, result, checker) {
+    constructor(root, values, spans, result, checker) {
         this.root = root;
         this.values = values;
+        this.spans = spans;
         this.result = result;
         this.checker = checker;
     }
@@ -138,9 +145,11 @@ class Reader {
         const fn = ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isMethodDeclaration(node) ? node : undefined;
         const names = fn ? fn.parameters.map((p) => p.name.getText(source)) : [];
         const body = fn ? returned(fn) : node;
-        const variants = body
-            ? render(body, '', source)
-            : [{ when: '', text: node.getText(source) }];
+        const rendered = body ? render(body, '', source) : [{ when: '', text: node.getText(source) }];
+        const variants = rendered.map(({ when, text }) => ({ when, text }));
+        const simple = fn ? fn.parameters.flatMap((p) => (ts.isIdentifier(p.name) ? [p.name.text] : [])) : [];
+        const spans = rendered.map((v) => v.node && spanOf(v.node, source, v.text, [...new Set([...simple, ...expressions(v.node, source)])], !this.checker));
+        this.spans.set(key, spans);
         const params = new Set();
         if (fn) {
             const visit = (n) => {
@@ -160,6 +169,7 @@ class Reader {
             text: variants.map((v) => v.text).join(' / '),
             ...(variants.length > 1 && { variants }),
             params: [...params].sort(),
+            editable: spans.every((s) => s !== undefined),
             file: path.relative(this.root, source.fileName),
             line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
         });
@@ -180,11 +190,12 @@ function returned(fn) {
     const only = fn.body.statements.length === 1 ? fn.body.statements[0] : undefined;
     return only && ts.isReturnStatement(only) ? only.expression : undefined;
 }
+const expressions = (node, source) => ts.isTemplateExpression(node) ? node.templateSpans.map((s) => s.expression.getText(source)) : [];
 /** Turns an expression into the text(s) it can produce. */
 function render(expr, when, source) {
     const node = unwrap(expr);
     if (ts.isStringLiteralLike(node))
-        return [{ when, text: node.text }];
+        return [{ when, text: node.text, node }];
     if (ts.isConditionalExpression(node)) {
         const test = node.condition.getText(source);
         const and = (s) => (when ? `${when}, ${s}` : s);
@@ -201,6 +212,14 @@ function render(expr, when, source) {
     for (const part of parts) {
         const options = typeof part === 'string' ? [{ when: '', text: part }] : render(part, '', source);
         out = out.flatMap((o) => options.map((p) => ({ when: [o.when, p.when].filter(Boolean).join(', '), text: o.text + p.text })));
+    }
+    if (out.length === 1 && ts.isTemplateExpression(node)) {
+        const names = expressions(node, source);
+        const fixed = [node.head.text, ...node.templateSpans.map((s) => s.literal.text)];
+        const plain = fixed[0] + names.map((n, i) => `{${n}}${fixed[i + 1]}`).join('');
+        // Skip the odd text where `{name}` could mean either the value or those literal characters.
+        if (plain === out[0].text && !fixed.some((f) => names.some((n) => f.includes(`{${n}}`))))
+            out[0].node = node;
     }
     return out;
 }

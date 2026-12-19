@@ -8,9 +8,10 @@ See which translations each page of your app uses, where each one appears, and h
 - **Side by side.** All languages next to each other. Show or hide any of them.
 - **Problems found for you.** Missing, empty and unused texts, keys that don't exist, variables that differ between languages.
 - **Live preview.** Your real running page in several languages at once, scrolling and navigating together.
+- **Edit in place.** Click a text in the preview, change it in any language, and it's saved to your translation files.
 - **Nothing to maintain.** Results come from reading your code with the TypeScript compiler. No AI, no manual mapping of texts to pages, and the same code always gives the same result.
 
-Scanning never runs or edits your app's code.
+Scanning never runs your app's code, and nothing is written unless you press Save on a text.
 
 > Early version: no releases yet, and config options may still change.
 
@@ -147,6 +148,15 @@ Each language is served from its own local address (`en.localhost`, `de.localhos
 
 **Previews are your real app.** Saving or deleting something there changes your development data.
 
+#### Editing texts
+
+Choose **Edit texts** above the preview and click any text. A panel opens with that text in every shown language. Save writes to the translation files, changing only that text and keeping the rest of the file as it is. Your app's hot reload then shows the result. If your app doesn't hot reload translations, press Reload.
+
+- Parts in braces, such as `{name}`, are filled in by the app. Keep them where the value should go.
+- Texts are found by what's on screen. If several could match, you choose which one to edit.
+- If a text is used in more than one place, the panel says where else it will change.
+- Texts assembled by code, such as `'a' + b`, and missing translations can't be edited here. Change those in the file.
+
 ### Everything else
 
 | Option | Default | |
@@ -195,6 +205,7 @@ pnpm test     # also compiles
 | `src/usages.ts` | Finds where translations are used |
 | `src/pages.ts` | Finds pages and what they can reach |
 | `src/preview.ts` | Serves the app once per language |
+| `src/edit.ts` | Writes edited texts back into the files |
 | `ui/` | The dashboard, plain JavaScript with no build step |
 
 ## License

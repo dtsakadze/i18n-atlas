@@ -48,6 +48,8 @@ export type Value = {
   variants?: { when: string; text: string }[]
   /** Runtime values the text uses, by parameter position or placeholder name. */
   params: string[]
+  /** False when the code building it is too complex to write back. */
+  editable: boolean
   file: string
   line: number
 }

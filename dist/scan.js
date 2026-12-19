@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import { ConfigError, loadConfig, localesOf } from './config.js';
+import { applyEdits, EditError } from './edit.js';
 import { readMessages } from './messages.js';
 import { findRoutes, Graph } from './pages.js';
 import { findUsages, KeyIndex, topLevel } from './usages.js';
@@ -9,6 +10,7 @@ import { findUsages, KeyIndex, topLevel } from './usages.js';
 export class Scanner {
     root;
     program;
+    messages;
     cache = new Map();
     constructor(root) {
         this.root = root;
@@ -18,6 +20,7 @@ export class Scanner {
         const program = this.load(config);
         const checker = program.getTypeChecker();
         const messages = readMessages(this.root, config, program);
+        this.messages = messages;
         const include = includeDirs(this.root, config);
         const files = program
             .getSourceFiles()
@@ -38,6 +41,12 @@ export class Scanner {
             pages,
             unresolved,
         };
+    }
+    /** Writes new texts into the translation files. Returns the files it changed. */
+    edit(key, edits) {
+        if (!this.messages)
+            throw new EditError('No scan yet.');
+        return applyEdits(this.messages.spans, key, edits);
     }
     load(config) {
         const file = path.resolve(this.root, config.tsconfig ?? 'tsconfig.json');

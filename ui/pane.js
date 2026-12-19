@@ -47,6 +47,65 @@ if (window.parent !== window) {
     } else if (e.data.type === 'go' && typeof e.data.path === 'string' && e.data.path.startsWith('/') && e.data.path !== here()) {
       sessionStorage.removeItem(KEY)
       location.assign(location.origin + e.data.path)
-    }
+    } else if (e.data.type === 'edit') setEditing(e.data.on)
+    else if (e.data.type === 'mark') mark(e.data.ok)
   })
+
+  /* Edit mode: a clear sheet over the page, so clicks pick texts instead of using the app. */
+
+  let sheet = null
+  let box = null
+  let target = null
+
+  const ATTRIBUTES = ['placeholder', 'alt', 'title', 'aria-label']
+  const stringsOf = (el) => {
+    const out = []
+    for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) out.push({ text: n.data, slot: el.localName })
+    if (el.localName === 'select') for (const o of el.options) out.push({ text: o.text, slot: 'option' })
+    for (const a of ATTRIBUTES) if (el.getAttribute(a)?.trim()) out.push({ text: el.getAttribute(a), slot: a })
+    return out
+  }
+  const pick = (e) => {
+    for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+      if (el === sheet || el === box) continue
+      const strings = stringsOf(el)
+      if (strings.length) return { el, strings }
+    }
+    return null
+  }
+  const mark = (ok) => {
+    if (!box) return
+    const r = ok && target?.isConnected && target.getBoundingClientRect()
+    box.style.display = r ? 'block' : 'none'
+    sheet.style.cursor = r ? 'pointer' : 'default'
+    if (r) Object.assign(box.style, { left: `${r.left - 3}px`, top: `${r.top - 3}px`, width: `${r.width + 6}px`, height: `${r.height + 6}px` })
+  }
+  const setEditing = (on) => {
+    if (!!sheet === on) return
+    if (!on) {
+      sheet.remove()
+      box.remove()
+      sheet = box = target = null
+      return
+    }
+    sheet = document.createElement('div')
+    box = document.createElement('div')
+    const fixed = 'position:fixed;z-index:2147483647;box-sizing:border-box;'
+    sheet.style.cssText = `${fixed}inset:0`
+    box.style.cssText = `${fixed}display:none;pointer-events:none;border:2px solid #0b7f92;border-radius:4px;background:#0b7f9222`
+    sheet.addEventListener('pointermove', (e) => {
+      const hit = pick(e)
+      if (hit?.el === target) return
+      target = hit?.el ?? null
+      mark(false)
+      if (hit) send({ type: 'hover', strings: hit.strings })
+    })
+    sheet.addEventListener('click', (e) => {
+      const hit = pick(e)
+      if (hit) send({ type: 'pick', strings: hit.strings })
+    })
+    addEventListener('scroll', () => ((target = null), mark(false)), { passive: true })
+    document.documentElement.append(sheet, box)
+  }
+  send({ type: 'ready' })
 }

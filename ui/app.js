@@ -1,3 +1,5 @@
+import { match, pageFor } from '/match.js'
+
 const ISSUES = {
   missing: 'Missing translation',
   undefined: 'Not in dictionary',
@@ -25,7 +27,7 @@ function h(tag, props = {}, ...children) {
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
     else el.setAttribute(k, v === true ? '' : v)
   }
-  el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false))
+  el.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false && c !== ''))
   return el
 }
 
@@ -267,6 +269,7 @@ let width = localStorage.getItem('preview-width') ?? 'Phone'
 if (!WIDTHS[width]) width = 'Phone'
 /** What is on screen now. Frames are rebuilt only when this changes, never by a re-scan. */
 let current = null
+let editing = false
 
 const toggle = (text, pressed, onclick) => h('button', { type: 'button', 'aria-pressed': String(pressed), onclick }, text)
 
@@ -309,7 +312,7 @@ const origin = (locale) => `http://${preview.hosts[locale]}:${location.port || 8
 
 async function renderPreview(p) {
   if (!p) {
-    current = null
+    current = editor = null
     $('preview').replaceChildren()
     return
   }
@@ -317,11 +320,15 @@ async function renderPreview(p) {
   const id = JSON.stringify([p.id, locales, width, preview])
   if (current?.id === id) return
   const path = current?.page === p.id ? current.path : remembered(p)
+  const kept = editor && current?.page === p.id ? current.editor : null
   const me = (current = { id, page: p.id, path, panes: [] })
 
   const input = h('input', { 'aria-label': 'Page address', value: path, spellcheck: 'false' })
   const hint = h('p', { class: 'hint', hidden: !hasBlanks(path) }, `Replace the variable part of ${p.path} with a real value, then press Open.`)
   const panes = h('div', { class: 'panes' })
+  // Changing size or languages must not drop what is being typed.
+  me.editor = kept ?? h('div', { class: 'editor', hidden: true })
+  if (!kept) editor = null
   me.input = input
   const go = () => {
     const next = input.value.trim().replace(/^(?!\/)/, '/')
@@ -349,6 +356,13 @@ async function renderPreview(p) {
       input,
       h('button', {}, 'Open'),
       h('button', { type: 'button', onclick: go }, 'Reload'),
+      (me.toggle = toggle('Edit texts', editing, () => {
+        if (editing && isDirty() && !confirm('Discard your unsaved text?')) return
+        editing = !editing
+        me.toggle.setAttribute('aria-pressed', String(editing))
+        for (const x of me.panes) post(x, { type: 'edit', on: editing })
+        editing ? showTip() : closeEditor()
+      })),
       h(
         'div',
         { class: 'choice', role: 'group', 'aria-label': 'Screen size' },
@@ -363,7 +377,9 @@ async function renderPreview(p) {
     ),
     hint,
     panes,
+    me.editor,
   )
+  if (editing && !kept) showTip()
   resized.disconnect()
   resized.observe(panes)
   fit()
@@ -384,18 +400,158 @@ function fit() {
 }
 const resized = new ResizeObserver(fit)
 
+const post = (pane, message) =>
+  pane.frame.contentWindow.postMessage({ source: 'i18n-atlas', ...message }, origin(pane.locale))
+
 addEventListener('message', (e) => {
   const from = current?.panes.find((x) => x.frame.contentWindow === e.source)
   if (!from || e.data?.source !== 'i18n-atlas') return
   const others = current.panes.filter((x) => x !== from)
-  const send = (pane, message) => pane.frame.contentWindow.postMessage({ source: 'i18n-atlas', ...message }, origin(pane.locale))
-  if (e.data.type === 'scroll') for (const x of others) send(x, { type: 'scroll', ratio: e.data.ratio })
+  if (e.data.type === 'scroll') for (const x of others) post(x, { type: 'scroll', ratio: e.data.ratio })
   if (e.data.type === 'path') {
     const path = fromAppPath(from.locale, String(e.data.path))
     current.path = current.input.value = path
-    for (const x of others) send(x, { type: 'go', path: toAppPath(x.locale, path) })
+    for (const x of others) post(x, { type: 'go', path: toAppPath(x.locale, path) })
+  }
+  if (e.data.type === 'ready') post(from, { type: 'edit', on: editing })
+  if (e.data.type === 'hover') post(from, { type: 'mark', ok: find(e.data.strings, from.locale).length > 0 })
+  if (e.data.type === 'pick') {
+    if (isDirty()) return setNote('Save or close this text first.', true)
+    const keys = find(e.data.strings, from.locale)
+    keys.length ? openEditor(keys, keys[0]) : showTip('That text does not come from the translations.')
   }
 })
+
+/* ---------- editing ---------- */
+
+let editor = null
+
+function find(strings, locale) {
+  const page = pageFor(current.path, scan.pages.filter((p) => p.kind === 'page')) ?? pages.get(current.page)
+  const onPage = new Set([page, ...page.layouts.map((l) => pages.get(l)).filter(Boolean)].flatMap((p) => p.keys))
+  return match(strings, scan.entries, locale, onPage, (key) => entries.get(key).usages.map((id) => scan.usages[id].slot)).slice(0, 12)
+}
+
+const isDirty = () => !!editor?.fields.some((f) => f.input.value !== f.was)
+
+function showTip(text = 'Click a text in any preview to edit it.') {
+  editor = null
+  current.editor.hidden = false
+  current.editor.replaceChildren(h('p', { class: 'note' }, text))
+}
+
+function closeEditor() {
+  editor = null
+  if (current) current.editor.hidden = true
+}
+
+function setNote(text, bad = false) {
+  editor.note.textContent = text
+  editor.note.classList.toggle('bad', bad)
+}
+
+function openEditor(keys, key, note = '') {
+  const e = entries.get(key)
+  if (!e) return showTip('That text is no longer in the translations.')
+  const me = (editor = { keys, key, fields: [], note: h('span', { class: 'note', role: 'status' }, note) })
+  const places = [...e.layouts, ...e.pages]
+  const slots = [...new Set(e.usages.map((id) => scan.usages[id]).map((u) => `${u.component}, ${u.slot}`))]
+  const language = (locale) => {
+    const value = e.values[locale]
+    const where = value ? `${value.file}:${value.line}` : ''
+    const body = !value
+      ? h('p', { class: 'note' }, 'Missing. Add this key to the file first.')
+      : !value.editable
+        ? [h('p', {}, withVariables(value.text)), h('p', { class: 'note' }, 'Built by code, so it can only be changed in the file.')]
+        : (value.variants ?? [{ when: '', text: value.text }]).map((v, variant) => {
+            const input = h('textarea', { rows: Math.min(5, Math.ceil(v.text.length / 60) + (v.text.split('\n').length - 1)) || 1, lang: locale, 'aria-label': `${languageName(locale)}${v.when ? `, ${v.when}` : ''}` })
+            input.value = v.text
+            input.addEventListener('input', () => {
+              save.disabled = !isDirty()
+              setNote('')
+            })
+            me.fields.push({ locale, variant, input, was: v.text })
+            return [v.when && h('span', { class: 'when' }, v.when === 'otherwise' ? 'otherwise' : `if ${v.when}`), input]
+          })
+    return h('div', { class: 'field' }, h('h3', {}, languageName(locale), h('span', { class: 'where' }, ` ${where}`)), body)
+  }
+  const save = h('button', { type: 'submit', class: 'primary', disabled: true }, 'Save')
+  const uses = Object.values(e.values).some((v) => v?.params.length)
+  current.editor.hidden = false
+  current.editor.replaceChildren(
+    h(
+      'form',
+      {
+        onsubmit: (ev) => {
+          ev.preventDefault()
+          saveEditor(me, save)
+        },
+        onkeydown: (ev) => {
+          if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) saveEditor(me, save)
+          if (ev.key === 'Escape') showTip()
+        },
+      },
+      keys.length > 1 &&
+        h(
+          'div',
+          { class: 'keys' },
+          h('span', { class: 'note' }, `${keys.length} texts match:`),
+          keys.map((k) =>
+            toggle(k, k === key, () => {
+              if (isDirty()) return setNote('Save or close this text first.', true)
+              openEditor(keys, k)
+            }),
+          ),
+        ),
+      h(
+        'p',
+        { class: 'about' },
+        h('code', {}, key),
+        slots.length > 0 && h('span', { class: 'where' }, ` ${slots.slice(0, 3).join('; ')}${slots.length > 3 ? ` and ${slots.length - 3} more` : ''}`),
+        places.length > 1 && h('span', { class: 'where warn' }, ` Changes ${places.length} places: ${places.slice(0, 4).map((p) => label(pages.get(p))).join(', ')}${places.length > 4 ? ', ...' : ''}`),
+      ),
+      h('div', { class: 'fields' }, shownLocales().map(language)),
+      h(
+        'div',
+        { class: 'actions' },
+        save,
+        h('button', { type: 'button', onclick: () => showTip() }, 'Close'),
+        me.note,
+        uses && h('span', { class: 'note' }, 'Parts in {braces} are filled in by the app.'),
+      ),
+    ),
+  )
+  if (!note) me.fields[0]?.input.focus()
+}
+
+async function saveEditor(me, button) {
+  if (editor !== me || !isDirty() || me.saving) return
+  me.saving = true
+  button.disabled = true
+  setNote('Saving')
+  const edits = me.fields
+    .filter((f) => f.input.value !== f.was)
+    .map((f) => ({ locale: f.locale, variant: f.variant, text: f.input.value, was: f.was }))
+  let error
+  try {
+    const res = await fetch('/api/edit', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: me.key, edits }),
+    })
+    error = (await res.json()).error
+    if (!error) await load()
+  } catch {
+    error = 'No answer from i18n-atlas. Is it still running?'
+  }
+  me.saving = false
+  if (editor !== me) return
+  if (error) {
+    button.disabled = false
+    return setNote(error, true)
+  }
+  openEditor(me.keys, me.key, 'Saved')
+}
 
 /* ---------- live updates ---------- */
 
