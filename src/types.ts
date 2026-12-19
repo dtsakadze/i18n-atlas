@@ -30,6 +30,15 @@ export type Config = {
   messages: TypeScriptMessages | JsonMessages
   routes: Routes
   port?: number
+  /** Shows the running app in several languages at once. */
+  preview?: {
+    /** The app's local dev server, e.g. `http://localhost:3000`. */
+    url: string
+    /** Name of the cookie holding the language, if the app uses one. */
+    cookie?: string
+    /** How page addresses name the language, if they do: `/{locale}{path}` or `{path}?lang={locale}`. */
+    path?: string
+  }
 }
 
 export type Value = {

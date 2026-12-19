@@ -24,6 +24,14 @@ export function loadConfig(root: string): Config {
   const locales = localesOf(config)
   if (!locales.includes(sourceLocale))
     throw new ConfigError(`sourceLocale must be one of: ${locales.join(', ')}`)
+  if (config.preview) {
+    const url = URL.parse(config.preview.url)
+    // The preview passes on the browser's localhost cookies; they must not leave this machine.
+    if (url?.protocol !== 'http:' || !/^(localhost|.+\.localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname))
+      throw new ConfigError('preview.url must be a local address, e.g. http://localhost:3000')
+    if (config.preview.path && !config.preview.path.includes('{path}'))
+      throw new ConfigError('preview.path must contain {path}')
+  }
   return config
 }
 

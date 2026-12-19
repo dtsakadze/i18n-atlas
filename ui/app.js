@@ -15,6 +15,8 @@ let changed = new Set()
 let filter = null
 let query = ''
 const open = new Set()
+let preview = null
+let hidden = new Set(JSON.parse(localStorage.getItem('hidden-languages') ?? '[]'))
 
 function h(tag, props = {}, ...children) {
   const el = document.createElement(tag)
@@ -27,8 +29,13 @@ function h(tag, props = {}, ...children) {
   return el
 }
 
-const viewId = () => decodeURIComponent(location.hash.slice(1)) || 'all'
-const linkTo = (id) => `#${encodeURIComponent(id)}`
+const viewId = () => decodeURIComponent(location.hash.slice(1).split('?')[0]) || 'all'
+const previewing = () => location.hash.endsWith('?preview')
+const linkTo = (id, withPreview = false) => `#${encodeURIComponent(id)}${withPreview ? '?preview' : ''}`
+const shownLocales = () => {
+  const shown = scan.locales.filter((l) => !hidden.has(l))
+  return shown.length ? shown : scan.locales
+}
 const languageName = (code) => {
   try {
     return new Intl.DisplayNames(['en'], { type: 'language' }).of(code)
@@ -102,7 +109,7 @@ function row(e, usages, member, scope) {
         ),
       places.length === 0 && e.usages.length > 0 && h('div', { class: 'where' }, 'Used in code no page reaches'),
     ),
-    scan.locales.map((l) => textCell(e.values[l], l)),
+    shownLocales().map((l) => textCell(e.values[l], l)),
   )
   if (open.has(id) && places.length > 1)
     el.append(h('div', { class: 'usedon' }, places.map((p) => h('a', { href: linkTo(p) }, label(pages.get(p))))))
@@ -112,7 +119,7 @@ function row(e, usages, member, scope) {
 const label = (p) => (p.kind === 'layout' ? `${p.path} (layout)` : p.path)
 
 const head = () =>
-  h('div', { class: 'row head' }, h('div', {}, 'Key and place'), scan.locales.map((l) => h('div', {}, languageName(l))))
+  h('div', { class: 'row head' }, h('div', {}, 'Key and place'), shownLocales().map((l) => h('div', {}, languageName(l))))
 
 /** One component: exact texts in code order; runtime-picked ones under their pattern. */
 function block(b, scope) {
@@ -159,7 +166,7 @@ function currentKeys(view) {
 
 function renderNav(view) {
   const link = (id, text, count) =>
-    h('a', { href: linkTo(id), 'aria-current': view === id && 'page' }, h('span', {}, text), h('span', { class: 'count' }, String(count)))
+    h('a', { href: linkTo(id, previewing() && canPreview(pages.get(id))), 'aria-current': view === id && 'page' }, h('span', {}, text), h('span', { class: 'count' }, String(count)))
   const of = (kind) => scan.pages.filter((p) => p.kind === kind)
   $('nav').replaceChildren(
     link('all', 'All texts', scan.entries.length),
@@ -196,10 +203,16 @@ function render() {
   if (!scan) return
   let view = viewId()
   if (view !== 'all' && !pages.has(view)) view = 'all'
-  document.documentElement.style.setProperty('--langs', scan.locales.length)
+  document.documentElement.style.setProperty('--langs', shownLocales().length)
   const list = currentKeys(view)
   renderNav(view)
   renderFilters(list)
+  const inPreview = previewing() && canPreview(pages.get(view))
+  renderChoices(view, inPreview)
+  for (const id of ['search', 'filters', 'content']) $(id).hidden = inPreview
+  $('preview').hidden = !inPreview
+  document.querySelector('main').classList.toggle('previewing', inPreview)
+  renderPreview(inPreview ? pages.get(view) : null)
   const content = []
 
   if (view === 'all') {
@@ -246,6 +259,144 @@ function render() {
   $('content').replaceChildren(...content)
 }
 
+/* ---------- preview ---------- */
+
+const canPreview = (p) => !!preview && p?.kind === 'page'
+const WIDTHS = { Phone: 390, Tablet: 820, Desktop: 1280 }
+let width = localStorage.getItem('preview-width') ?? 'Phone'
+if (!WIDTHS[width]) width = 'Phone'
+/** What is on screen now. Frames are rebuilt only when this changes, never by a re-scan. */
+let current = null
+
+const toggle = (text, pressed, onclick) => h('button', { type: 'button', 'aria-pressed': String(pressed), onclick }, text)
+
+function renderChoices(view, inPreview) {
+  const p = pages.get(view)
+  $('views').hidden = !canPreview(p)
+  $('views').replaceChildren(
+    toggle('Texts', !inPreview, () => (location.hash = linkTo(view))),
+    toggle('Preview', inPreview, () => (location.hash = linkTo(view, true))),
+  )
+  $('languages').replaceChildren(
+    ...scan.locales.map((l) =>
+      toggle(languageName(l), shownLocales().includes(l), () => {
+        const shown = shownLocales()
+        if (shown.includes(l) && shown.length === 1) return
+        hidden = new Set(scan.locales.filter((x) => (x === l ? shown.includes(x) : !shown.includes(x))))
+        localStorage.setItem('hidden-languages', JSON.stringify([...hidden]))
+        render()
+      }),
+    ),
+  )
+}
+
+/** `/r/$slug` needs a real value before it can be opened. */
+const hasBlanks = (path) => /\$|\[|\/:/.test(path)
+const remembered = (p) => localStorage.getItem(`preview-path:${scan.name}:${p.id}`) ?? p.path
+
+const toAppPath = (locale, path) => {
+  const [, base, query = '', hash = ''] = /^([^?#]*)(?:\?([^#]*))?(#.*)?$/.exec(path)
+  const full = preview.path.replaceAll('{locale}', locale).replace('{path}', base)
+  return full + (query ? (full.includes('?') ? '&' : '?') + query : '') + hash
+}
+const fromAppPath = (locale, path) => {
+  const [before, after] = preview.path.replaceAll('{locale}', locale).split('{path}')
+  let out = path.startsWith(before) ? path.slice(before.length) : path
+  if (after) out = out.replace(after, '')
+  return out.startsWith('/') ? out : `/${out}`
+}
+const origin = (locale) => `http://${preview.hosts[locale]}:${location.port || 80}`
+
+async function renderPreview(p) {
+  if (!p) {
+    current = null
+    $('preview').replaceChildren()
+    return
+  }
+  const locales = shownLocales()
+  const id = JSON.stringify([p.id, locales, width, preview])
+  if (current?.id === id) return
+  const path = current?.page === p.id ? current.path : remembered(p)
+  const me = (current = { id, page: p.id, path, panes: [] })
+
+  const input = h('input', { 'aria-label': 'Page address', value: path, spellcheck: 'false' })
+  const hint = h('p', { class: 'hint', hidden: !hasBlanks(path) }, `Replace the variable part of ${p.path} with a real value, then press Open.`)
+  const panes = h('div', { class: 'panes' })
+  me.input = input
+  const go = () => {
+    const next = input.value.trim().replace(/^(?!\/)/, '/')
+    input.value = me.path = next
+    hint.hidden = !hasBlanks(next)
+    if (hasBlanks(next)) return
+    localStorage.setItem(`preview-path:${scan.name}:${p.id}`, next)
+    for (const pane of me.panes) pane.frame.src = origin(pane.locale) + toAppPath(pane.locale, next)
+  }
+  for (const locale of locales) {
+    const frame = h('iframe', { title: `${p.path} in ${languageName(locale)}` })
+    const box = h('div', { class: 'frame' }, frame)
+    me.panes.push({ locale, frame, box })
+    panes.append(h('div', { class: 'pane' }, h('h2', {}, languageName(locale)), box))
+  }
+  $('preview').replaceChildren(
+    h(
+      'form',
+      {
+        onsubmit: (e) => {
+          e.preventDefault()
+          go()
+        },
+      },
+      input,
+      h('button', {}, 'Open'),
+      h('button', { type: 'button', onclick: go }, 'Reload'),
+      h(
+        'div',
+        { class: 'choice', role: 'group', 'aria-label': 'Screen size' },
+        Object.keys(WIDTHS).map((name) =>
+          toggle(name, width === name, () => {
+            width = name
+            localStorage.setItem('preview-width', name)
+            render()
+          }),
+        ),
+      ),
+    ),
+    hint,
+    panes,
+  )
+  resized.disconnect()
+  resized.observe(panes)
+  fit()
+  // Any dashboard request hands over the current sign-in cookies; do it before opening the app.
+  await fetch('/api/hello').catch(() => {})
+  if (current === me) go()
+}
+
+/** Frames keep their real width, so the app picks the right layout, and shrink to fit. */
+function fit() {
+  for (const { frame, box } of current?.panes ?? []) {
+    const scale = Math.min(1, box.clientWidth / WIDTHS[width])
+    frame.style.width = `${WIDTHS[width]}px`
+    frame.style.height = `${box.clientHeight / scale}px`
+    frame.style.transform = `scale(${scale})`
+    frame.style.marginLeft = `${Math.max(0, (box.clientWidth - WIDTHS[width] * scale) / 2)}px`
+  }
+}
+const resized = new ResizeObserver(fit)
+
+addEventListener('message', (e) => {
+  const from = current?.panes.find((x) => x.frame.contentWindow === e.source)
+  if (!from || e.data?.source !== 'i18n-atlas') return
+  const others = current.panes.filter((x) => x !== from)
+  const send = (pane, message) => pane.frame.contentWindow.postMessage({ source: 'i18n-atlas', ...message }, origin(pane.locale))
+  if (e.data.type === 'scroll') for (const x of others) send(x, { type: 'scroll', ratio: e.data.ratio })
+  if (e.data.type === 'path') {
+    const path = fromAppPath(from.locale, String(e.data.path))
+    current.path = current.input.value = path
+    for (const x of others) send(x, { type: 'go', path: toAppPath(x.locale, path) })
+  }
+})
+
 /* ---------- live updates ---------- */
 
 async function load() {
@@ -255,6 +406,7 @@ async function load() {
   if (!state.scan) return
   const before = entries
   scan = state.scan
+  preview = state.preview
   entries = new Map(scan.entries.map((e) => [e.key, e]))
   pages = new Map(scan.pages.map((p) => [p.id, p]))
   const texts = (e) => JSON.stringify(scan.locales.map((l) => e?.values[l]?.text))
