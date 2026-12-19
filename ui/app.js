@@ -65,8 +65,7 @@ const searchable = (e) =>
 const reviewOf = (e, locale) => reviews?.[e.key]?.[locale]
 const needsReview = (e) => shownLocales().some((l) => (reviewOf(e, l)?.status ?? 'reviewed') !== 'reviewed')
 
-const FILTERS = { review: needsReview, shared: (e) => e.pages.length > 1 }
-const fits = (e, f) => (FILTERS[f] ? FILTERS[f](e) : e.issues.includes(f))
+const fits = (e, f) => (f === 'review' ? needsReview(e) : e.issues.includes(f))
 
 function passes(e) {
   if (filter && !fits(e, filter)) return false
@@ -350,7 +349,7 @@ function renderNav(view) {
 
 function renderFilters(list) {
   const count = (f) => list.filter((e) => fits(e, f)).length
-  const names = { review: 'To review', ...ISSUES, shared: 'On several pages' }
+  const names = { review: 'To review', ...ISSUES }
   if (scan.locales.length > 2) names.same = 'Same as source'
   $('filter').replaceChildren(
     h('option', { value: '' }, 'Show all'),
