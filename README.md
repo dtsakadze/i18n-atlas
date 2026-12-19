@@ -149,12 +149,12 @@ Each language is served from its own local address (`en.localhost`, `de.localhos
 
 **Previews are your real app.** Saving or deleting something there changes your development data.
 
-#### Editing texts
+### Editing texts
 
-Choose **Edit texts** above the preview and click any text. A panel opens with that text in every shown language. Save writes to the translation files, changing only that text and keeping the rest of the file as it is. Your app's hot reload then shows the result. If your app doesn't hot reload translations, press Reload.
+In the **Texts** tab, click any text to edit it in place, in every shown language. In the preview, choose **Edit texts** and click a text on the page. Save writes to the translation files, changing only that text and keeping the rest of the file as it is. Your app's hot reload then shows the result. If your app doesn't hot reload translations, press Reload.
 
 - Parts in braces, such as `{name}`, are filled in by the app. Keep them where the value should go.
-- Texts are found by what's on screen. If several could match, you choose which one to edit.
+- In the preview, texts are found by what's on screen. If several could match, you choose which one to edit.
 - If a text is used in more than one place, the panel says where else it will change.
 - Texts assembled by code, such as `'a' + b`, and missing translations can't be edited here. Change those in the file.
 
