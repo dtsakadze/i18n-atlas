@@ -1,0 +1,10 @@
+{
+  "sourceLocale": "en",
+  "messages": {
+    "type": "json",
+    "path": "locales/{locale}/{ns}.json",
+    "locales": ["de", "en"],
+    "defaultNamespace": "common"
+  },
+  "routes": { "type": "manual", "pages": { "/": "src/Home.tsx" } }
+}

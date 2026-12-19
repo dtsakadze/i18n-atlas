@@ -1,0 +1,11 @@
+{
+  "sourceLocale": "en",
+  "messages": {
+    "type": "typescript",
+    "locales": {
+      "en": { "file": "src/en.ts", "export": "en" },
+      "ka": { "file": "src/ka.ts", "export": "ka" }
+    }
+  },
+  "routes": { "type": "tanstack" }
+}

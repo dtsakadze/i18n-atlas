@@ -1,0 +1,18 @@
+{
+  "name": "i18n-atlas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local dashboard: which translations each page uses, side by side per language.",
+  "type": "module",
+  "bin": { "i18n-atlas": "./dist/cli.js" },
+  "files": ["dist", "ui"],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "prepare": "tsc",
+    "test": "tsc && node --test test/*.test.mjs"
+  },
+  "dependencies": { "typescript": "^6.0.2" },
+  "devDependencies": { "@types/node": "^22.10.2" },
+  "engines": { "node": ">=22" }
+}
