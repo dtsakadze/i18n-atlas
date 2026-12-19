@@ -161,8 +161,8 @@ In the **Texts** tab, click any text to edit it in place, in every shown languag
 
 ### Reviewing texts
 
-- A dot in the sidebar marks pages and components with texts you haven't approved yet. Choose **To review** next to the search to see only those.
-- The tick next to each text approves it, per language. **Approve all** approves everything on screen.
+- The sidebar shows how many texts are left to review on each page and component. Choose **To review** next to the search to see only those.
+- The tick next to each text approves it in one language, and the double tick at the end of a row in all shown ones. **Approve all** approves everything on screen.
 - If an approved text changes, it comes back for review with its old wording.
 - If the source language changes, its translations come back too.
 - Saving a text in the dashboard approves it.

@@ -112,6 +112,32 @@ function reviewMark(e, locale) {
   )
 }
 
+/** Approves a text in every shown language, or takes that back. */
+function rowMark(e) {
+  const locales = shownLocales().filter((l) => reviewOf(e, l))
+  if (!locales.length) return null
+  const done = !needsReview(e)
+  return h(
+    'button',
+    {
+      class: `row-review${done ? ' done' : ''}`,
+      title: done ? 'Mark all languages as not reviewed' : 'Approve all languages',
+      'aria-label': `${done ? 'Mark as not reviewed' : 'Approve'} in all languages: ${e.key}`,
+      'data-key': e.key,
+      onclick: () => sendReview(!done, locales.map((locale) => ({ key: e.key, locale }))),
+    },
+    svg('<path d="m2 12.5 4 4 8-9"/><path d="m11 15.5 1 1 8-9"/>'),
+  )
+}
+
+/** How many texts of a page, component or everything are left to review. */
+function progress(id) {
+  const list = id === 'all' ? scan.entries : (pages.get(id) ?? components.get(id)).keys.map((k) => entries.get(k))
+  if (!reviews || !list.length) return ''
+  const left = list.filter(needsReview).length
+  return left ? `${left} of ${list.length} left` : `${list.length} reviewed`
+}
+
 /** What changed since the text was approved. */
 function reviewNote(e, locale) {
   const review = reviewOf(e, locale)
@@ -209,7 +235,11 @@ function row(e, usages, member, scope) {
           const cell = textCell(e.values[l], l, () => openInline(id, e.key, l))
           return h('div', { class: 'cell' }, cell, reviewMark(e, l), reviewNote(e, l))
         }),
-    showing &&
+    h(
+      'div',
+      { class: 'row-actions' },
+      rowMark(e),
+      showing &&
       h(
         'button',
         {
@@ -223,6 +253,7 @@ function row(e, usages, member, scope) {
         },
         eye(),
       ),
+    ),
   )
   if (open.has(id) && places.length > 1)
     el.append(h('div', { class: 'usedon' }, places.map((p) => h('a', { href: linkTo(p) }, label(pages.get(p))))))
@@ -282,12 +313,12 @@ function currentKeys(view) {
 
 function renderNav(view) {
   const link = (id, text) => {
-    const list = id === 'all' ? scan.entries : (pages.get(id) ?? components.get(id)).keys.map((k) => entries.get(k))
+    const count = progress(id)
     return h(
       'a',
       { href: linkTo(id, previewing() && !!placeOf(id)), 'aria-current': view === id && 'page' },
       h('span', {}, text),
-      list.some(needsReview) && h('span', { class: 'dot', role: 'img', 'aria-label': 'Has texts to review', title: 'Has texts to review' }),
+      count && h('span', { class: 'count' }, count),
     )
   }
   const of = (kind) => scan.pages.filter((p) => p.kind === kind)
@@ -334,7 +365,7 @@ function render() {
   if (!scan) return
   // Building the new rows moves the open editor, which drops the cursor; it is put back at the end.
   const typing = inline?.host.contains(document.activeElement) ? document.activeElement : null
-  const mark = document.activeElement?.closest?.('.review')?.dataset
+  const mark = document.activeElement?.closest?.('.review, .row-review')?.dataset
   let view = viewId()
   if (view !== 'all' && !pages.has(view) && !components.has(view)) view = 'all'
   document.documentElement.style.setProperty('--langs', shownLocales().length)
@@ -408,9 +439,10 @@ function render() {
   }
   if (!content.length) content.push(h('p', { class: 'empty' }, filter === 'review' && !query ? 'Nothing left to review here.' : 'No texts match. Clear the search or filter to see all.'))
   $('content').replaceChildren(...content)
+  $('progress').textContent = inPreview ? '' : progress(view)
   $('approve').hidden = inPreview || !shownTodo().length
   if (typing?.isConnected) typing.focus({ preventScroll: true })
-  if (mark) [...$('content').querySelectorAll('.review')].find((b) => b.dataset.key === mark.key && b.dataset.locale === mark.locale)?.focus({ preventScroll: true })
+  if (mark) [...$('content').querySelectorAll('.review, .row-review')].find((b) => b.dataset.key === mark.key && b.dataset.locale === mark.locale)?.focus({ preventScroll: true })
 }
 
 /* ---------- preview ---------- */
