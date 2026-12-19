@@ -75,6 +75,7 @@ code { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .none { color: var(--warn); }
 .tag { display: inline-block; margin: 2px 6px 0 0; padding: 0 6px; border-radius: 3px; background: var(--warn-bg); color: var(--warn); font-size: 12px; }
 .pages { display: block; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12.5px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.links { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .usedon { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
 .places { margin-top: 16px; }
 .usedon a { color: var(--accent); }

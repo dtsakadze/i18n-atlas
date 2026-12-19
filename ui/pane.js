@@ -53,7 +53,7 @@ if (window.parent !== window) {
       location.replace(location.origin + e.data.path)
     } else if (e.data.type === 'edit') setEditing(e.data.on)
     else if (e.data.type === 'mark') mark(e.data.ok)
-    else if (e.data.type === 'show') show(e.data.name)
+    else if (e.data.type === 'show') show(e.data.name, e.data.text, e.data.owners)
     else if (e.data.type === 'matched') matched(e.data.round, e.data.indexes)
   })
 
@@ -201,17 +201,24 @@ if (window.parent !== window) {
   const look = () => {
     if (!wanted) return
     const { react, found } = byReact(wanted.name)
-    if (found.length) return outline(found, false)
+    if (!wanted.text && found.length) return outline(found, false)
     const helper = !/^\p{Lu}/u.test(wanted.name)
     // In a React page a missing component is simply not shown; text could only find look-alikes.
-    if (react && !helper && !window.__next_f) return outline([], false)
+    if (!wanted.text && react && !helper && !window.__next_f) return outline([], false)
     // The page may still be starting up.
     if (!react && Date.now() - wanted.since < 3000) return
     candidates = [...document.body.querySelectorAll('*')].map((el) => ({ el, strings: stringsOf(el) })).filter((c) => c.strings.length && seen(c.el))
     send({ type: 'texts', round: ++round, name: wanted.name, texts: candidates.map((c) => c.strings) })
   }
   const matched = (n, indexes) => {
-    if (wanted && n === round) outline(outermost(indexes.map((i) => candidates[i]?.el).filter((el) => el?.isConnected)), true)
+    if (!wanted || n !== round) return
+    const all = indexes.map((i) => candidates[i]?.el).filter((el) => el?.isConnected)
+    // Several elements may say the same; the ones written by the right component win.
+    const own = all.filter((el) => {
+      for (let f = fiberOf(el)?._debugOwner; f; f = f._debugOwner ?? f.owner) if (wanted.owners.includes(nameOf(f))) return true
+      return false
+    })
+    outline(outermost(own.length ? own : all), !own.length && (!wanted.text || all.length > 1))
   }
   let soon
   const later = () => {
@@ -219,11 +226,11 @@ if (window.parent !== window) {
     clearTimeout(soon)
     soon = setTimeout(look, 150)
   }
-  const show = (name) => {
+  const show = (name, text = false, owners = []) => {
     if ((wanted?.name ?? null) === name) return
     clear()
     round++
-    wanted = name ? { name, since: Date.now(), reached: false } : null
+    wanted = name ? { name, text, owners, since: Date.now(), reached: false } : null
     look()
     // React takes over the page without changing it, so also check a few times at the start.
     if (wanted) for (const ms of [300, 800, 1600, 3200, 6000]) setTimeout(later, ms)
@@ -236,6 +243,8 @@ if (window.parent !== window) {
   })
   addEventListener('scroll', draw, { passive: true, capture: true })
   addEventListener('resize', later)
+  // A page in a background tab has no layout, so nothing could be found yet.
+  document.addEventListener('visibilitychange', later)
 
   send({ type: 'ready' })
 }

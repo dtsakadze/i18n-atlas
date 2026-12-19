@@ -36,8 +36,11 @@ function h(tag, props = {}, ...children) {
 }
 
 const viewId = () => decodeURIComponent(location.hash.slice(1).split('?')[0]) || 'all'
-const previewing = () => location.hash.endsWith('?preview')
+const previewing = () => location.hash.includes('?preview')
+/** Key of the text to point out in the preview, from `?preview&text=home.title`. */
+const textId = () => decodeURIComponent(location.hash.split('?preview&text=')[1] ?? '') || null
 const linkTo = (id, withPreview = false) => `#${encodeURIComponent(id)}${withPreview ? '?preview' : ''}`
+const linkToText = (page, key) => `${linkTo(page, true)}&text=${encodeURIComponent(key)}`
 const shownLocales = () => {
   const shown = scan.locales.filter((l) => !hidden.has(l))
   return shown.length ? shown : scan.locales
@@ -96,6 +99,7 @@ function row(e, usages, member, scope) {
   const places = [...e.layouts, ...e.pages]
   const tags = e.issues.filter((i) => i !== 'missing' && i !== 'empty')
   const editingThis = inline?.id === id
+  const showing = pageOfText(e)
   const el = h(
     'div',
     { class: `row${member ? ' member' : ''}${changed.has(e.key) ? ' changed' : ''}` },
@@ -106,19 +110,36 @@ function row(e, usages, member, scope) {
       !editingThis && h('button', { class: 'edit', 'aria-label': `Edit ${e.key}`, onclick: () => openInline(id, e.key) }, 'Edit'),
       where.map((w) => h('div', { class: 'where' }, w)),
       tags.length > 0 && h('div', {}, tags.map((i) => h('span', { class: 'tag' }, i === 'same' && scan.locales.length > 2 ? 'Same as source' : ISSUES[i]))),
-      places.length > 1 &&
-        h(
-          'button',
-          {
-            class: 'pages',
-            'aria-expanded': String(open.has(id)),
-            onclick: () => {
-              open.has(id) ? open.delete(id) : open.add(id)
-              render()
+      h(
+        'div',
+        { class: 'links' },
+        showing &&
+          h(
+            'button',
+            {
+              class: 'pages',
+              'aria-label': `Show ${e.key} on page`,
+              onclick: () => {
+                origins = { hash: location.hash, top: document.querySelector('main').scrollTop }
+                location.hash = linkToText(showing.id, e.key)
+              },
             },
-          },
-          `Used in ${places.length} places`,
-        ),
+            'Show on page',
+          ),
+        places.length > 1 &&
+          h(
+            'button',
+            {
+              class: 'pages',
+              'aria-expanded': String(open.has(id)),
+              onclick: () => {
+                open.has(id) ? open.delete(id) : open.add(id)
+                render()
+              },
+            },
+            `Used in ${places.length} places`,
+          ),
+      ),
       places.length === 0 && e.usages.length > 0 && h('div', { class: 'where' }, 'Used in code no page reaches'),
     ),
     editingThis ? inline.host : shownLocales().map((l) => textCell(e.values[l], l, () => openInline(id, e.key, l))),
@@ -249,7 +270,7 @@ function render() {
   for (const id of ['search', 'filters', 'content']) $(id).hidden = inPreview
   $('preview').hidden = !inPreview
   document.querySelector('main').classList.toggle('previewing', inPreview)
-  renderPreview(inPreview ? place : null, components.get(view))
+  renderPreview(inPreview ? place : null, entries.has(textId()) ? `text:${textId()}` : components.has(view) ? view : null)
   const content = []
 
   if (view === 'all') {
@@ -325,6 +346,30 @@ function placeOf(view) {
   const options = pagesShowing(c, scan.pages)
   return options.find((p) => p.id === chosen.get(view)) ?? options.find((p) => !hasBlanks(remembered(p))) ?? options[0] ?? null
 }
+
+/** Pages a text can be seen on. One used only as a page title is in the browser tab, not on the page. */
+const pagesOfText = (e) => (preview && e.usages.some((id) => scan.usages[id].component !== 'Route') ? pagesShowing(e, scan.pages) : [])
+
+/** The page to show a text on: the one being looked at, else one that needs no address typed in. */
+function pageOfText(e) {
+  const options = pagesOfText(e)
+  return options.find((p) => p.id === viewId()) ?? options.find((p) => !hasBlanks(remembered(p))) ?? options[0] ?? null
+}
+
+/** What the preview points out: a text, a component, or nothing. */
+function targetOf(id) {
+  const key = id?.startsWith('text:') ? id.slice(5) : null
+  if (key !== null) {
+    const e = entries.get(key)
+    return e && { name: id, label: `"${key}"`, text: true, keys: [key], owners: [...new Set(e.usages.map((u) => scan.usages[u].component))] }
+  }
+  const c = components.get(id)
+  return c && { name: c.component, label: c.component, text: false, keys: c.keys, owners: [] }
+}
+
+/** Where "Show on page" was clicked, so the list can be returned to at the same spot. */
+let origins = null
+
 const WIDTHS = { Phone: 390, Tablet: 820, Desktop: 1280 }
 let width = localStorage.getItem('preview-width') ?? 'Phone'
 if (!WIDTHS[width]) width = 'Phone'
@@ -337,18 +382,20 @@ const toggle = (text, pressed, onclick) => h('button', { type: 'button', 'aria-p
 function renderChoices(view, inPreview) {
   const place = placeOf(view)
   const c = components.get(view)
+  const text = inPreview ? entries.get(textId()) : null
   $('views').hidden = !place
   $('views').replaceChildren(
-    toggle('Texts', !inPreview, () => (location.hash = linkTo(view))),
+    toggle('Texts', !inPreview, () => (location.hash = text && origins ? origins.hash : linkTo(view))),
     toggle(c ? 'Show on page' : 'Preview', inPreview, () => (location.hash = linkTo(view, true))),
   )
-  const options = c && inPreview ? pagesShowing(c, scan.pages) : []
+  const options = text ? pagesOfText(text) : c && inPreview ? pagesShowing(c, scan.pages) : []
   $('place').hidden = !options.length
   if (options.length) {
     const select = h(
       'select',
       {
         onchange: (e) => {
+          if (text) return void (location.hash = linkToText(e.target.value, text.key))
           chosen.set(view, e.target.value)
           render()
         },
@@ -389,25 +436,29 @@ const fromAppPath = (locale, path) => {
 }
 const origin = (locale) => `http://${preview.hosts[locale]}:${location.port || 80}`
 
-/** Asks every language to outline the component, or to stop. */
-function showComponent() {
+/** Asks every language to outline the target, or to stop. */
+function showTarget() {
   current.shown = new Map()
-  const c = components.get(current.component)
   current.note.textContent = ''
-  for (const x of current.panes) post(x, { type: 'show', name: c?.component ?? null })
+  for (const x of current.panes) askToShow(x)
+}
+
+function askToShow(pane) {
+  const t = targetOf(current.target)
+  post(pane, { type: 'show', name: t?.name ?? null, text: t?.text, owners: t?.owners })
 }
 
 function noteShown() {
   const all = [...current.shown.values()]
-  const name = components.get(current.component)?.component
+  const name = targetOf(current.target)?.label
   current.note.textContent = !all.some((s) => s.count)
     ? `${name} is not on screen here. It may need a sign-in, other data, or an action such as opening a dialog.`
     : all.some((s) => s.approximate)
-      ? `${name} was found by its texts, so an identical text elsewhere may be outlined too.`
+      ? `${name} was found by what it says, so an identical text elsewhere may be outlined too.`
       : ''
 }
 
-async function renderPreview(p, c) {
+async function renderPreview(p, target) {
   if (!p) {
     current = editor = null
     $('preview').replaceChildren()
@@ -415,20 +466,19 @@ async function renderPreview(p, c) {
   }
   const locales = shownLocales()
   const id = JSON.stringify([p.id, locales, width, preview])
-  const component = c?.id ?? null
-  // Clicking around may have left the page that the next component is on.
+  // Clicking around may have left the page that the next target is on.
   const strayed =
-    !!current && current.component !== component && pageFor(current.path, scan.pages.filter((x) => x.kind === 'page'))?.id !== p.id
+    !!current && current.target !== target && pageFor(current.path, scan.pages.filter((x) => x.kind === 'page'))?.id !== p.id
   if (current?.id === id && !strayed) {
-    if (current.component !== component) {
-      current.component = component
-      showComponent()
+    if (current.target !== target) {
+      current.target = target
+      showTarget()
     }
     return
   }
   const path = current?.page === p.id && !strayed ? current.path : remembered(p)
   const kept = editor && current?.page === p.id ? current.editor : null
-  const me = (current = { id, page: p.id, component, path, panes: [], shown: new Map(), note: h('p', { class: 'hint', role: 'status' }) })
+  const me = (current = { id, page: p.id, target, path, panes: [], shown: new Map(), note: h('p', { class: 'hint', role: 'status' }) })
 
   const input = h('input', { 'aria-label': 'Page address', value: path, spellcheck: 'false' })
   const hint = h('p', { class: 'hint', hidden: !hasBlanks(path) }, `Replace the variable part of ${p.path} with a real value, then press Open.`)
@@ -527,19 +577,24 @@ addEventListener('message', (e) => {
     current.path = current.input.value = path
     for (const x of others) post(x, { type: 'go', path: toAppPath(x.locale, path) })
   }
-  const c = components.get(current.component)
+  const target = targetOf(current.target)
   if (e.data.type === 'ready') {
     post(from, { type: 'edit', on: editing })
-    post(from, { type: 'show', name: c?.component ?? null })
+    askToShow(from)
   }
-  if (e.data.type === 'shown' && e.data.name === c?.component) {
+  if (e.data.type === 'shown' && e.data.name === target?.name) {
     current.shown.set(from.locale, { count: e.data.count, approximate: e.data.approximate })
     noteShown()
   }
-  if (e.data.type === 'texts' && e.data.name === c?.component) {
-    const own = c.keys.map((k) => entries.get(k)).filter(Boolean)
-    const all = new Set(c.keys)
-    const indexes = e.data.texts.flatMap((strings, i) => (match(strings, own, from.locale, all).length ? [i] : []))
+  if (e.data.type === 'texts' && e.data.name === target?.name) {
+    const own = target.keys.map((k) => entries.get(k)).filter(Boolean)
+    const all = new Set(target.keys)
+    const page = keysHere()
+    const says = (strings) =>
+      match(strings, own, from.locale, all).length > 0 &&
+      // "Open" must not point at "Open now" when that is a text of its own.
+      (!target.text || match(strings, scan.entries, from.locale, page).includes(target.keys[0]))
+    const indexes = e.data.texts.flatMap((strings, i) => (says(strings) ? [i] : []))
     post(from, { type: 'matched', round: e.data.round, indexes })
   }
   if (e.data.type === 'hover') post(from, { type: 'mark', ok: find(e.data.strings, from.locale).length > 0 })
@@ -556,10 +611,14 @@ addEventListener('message', (e) => {
 let editor = null
 let inline = null
 
-function find(strings, locale) {
+/** Texts the previewed page can show. */
+function keysHere() {
   const page = pageFor(current.path, scan.pages.filter((p) => p.kind === 'page')) ?? pages.get(current.page)
-  const onPage = new Set([page, ...page.layouts.map((l) => pages.get(l)).filter(Boolean)].flatMap((p) => p.keys))
-  return match(strings, scan.entries, locale, onPage, (key) => entries.get(key).usages.map((id) => scan.usages[id].slot)).slice(0, 12)
+  return new Set([page, ...page.layouts.map((l) => pages.get(l)).filter(Boolean)].flatMap((p) => p.keys))
+}
+
+function find(strings, locale) {
+  return match(strings, scan.entries, locale, keysHere(), (key) => entries.get(key).usages.map((id) => scan.usages[id].slot)).slice(0, 12)
 }
 
 const isDirty = (me) => !!me?.fields.some((f) => f.input.value !== f.was)
@@ -777,7 +836,9 @@ addEventListener('hashchange', () => {
   const view = viewId()
   if (view !== 'all') browse = view.startsWith('component:') ? 'components' : 'pages'
   render()
-  document.querySelector('main').scrollTop = 0
+  const back = origins && !previewing() && location.hash === origins.hash
+  document.querySelector('main').scrollTop = back ? origins.top : 0
+  if (!previewing()) origins = null
 })
 $('search').addEventListener('input', (e) => {
   query = e.target.value.trim()
