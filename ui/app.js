@@ -18,7 +18,8 @@ let components = new Map()
 /** What the sidebar lists: 'pages' or 'components'. */
 let browse = localStorage.getItem('browse') === 'components' ? 'components' : 'pages'
 let changed = new Set()
-let filter = null
+/** Show only texts that still need review. */
+let onlyTodo = false
 let query = ''
 const open = new Set()
 let preview = null
@@ -65,10 +66,9 @@ const searchable = (e) =>
 const reviewOf = (e, locale) => reviews?.[e.key]?.[locale]
 const needsReview = (e) => shownLocales().some((l) => (reviewOf(e, l)?.status ?? 'reviewed') !== 'reviewed')
 
-const fits = (e, f) => (f === 'review' ? needsReview(e) : e.issues.includes(f))
 
 function passes(e) {
-  if (filter && !fits(e, filter)) return false
+  if (onlyTodo && !needsReview(e)) return false
   return !query || searchable(e).includes(query.toLowerCase())
 }
 
@@ -302,14 +302,6 @@ function block(b, scope) {
 
 /* ---------- views ---------- */
 
-function currentKeys(view) {
-  if (view === 'all') return scan.entries
-  if (components.has(view)) return components.get(view).keys.map((k) => entries.get(k))
-  const p = pages.get(view)
-  const keys = new Set([p, ...p.layouts.map((l) => pages.get(l)).filter(Boolean)].flatMap((x) => x.keys))
-  return [...keys].map((k) => entries.get(k))
-}
-
 function renderNav(view) {
   const link = (id, text) => {
     const count = progress(id)
@@ -347,19 +339,6 @@ function renderNav(view) {
   )
 }
 
-function renderFilters(list) {
-  const count = (f) => list.filter((e) => fits(e, f)).length
-  const names = { review: 'To review', ...ISSUES }
-  if (scan.locales.length > 2) names.same = 'Same as source'
-  $('filter').replaceChildren(
-    h('option', { value: '' }, 'Show all'),
-    ...Object.entries(names)
-      .filter(([f]) => count(f) > 0 || filter === f)
-      .map(([f, name]) => h('option', { value: f }, `${name} (${count(f)})`)),
-  )
-  $('filter').value = filter ?? ''
-}
-
 function render() {
   if (!scan) return
   // Building the new rows moves the open editor, which drops the cursor; it is put back at the end.
@@ -368,13 +347,12 @@ function render() {
   let view = viewId()
   if (view !== 'all' && !pages.has(view) && !components.has(view)) view = 'all'
   document.documentElement.style.setProperty('--langs', shownLocales().length)
-  const list = currentKeys(view)
   renderNav(view)
-  renderFilters(list)
+  $('todo').setAttribute('aria-pressed', String(onlyTodo))
   const place = placeOf(view)
   const inPreview = previewing() && !!place
   renderChoices(view, inPreview)
-  for (const id of ['search', 'filter', 'content']) $(id).hidden = inPreview
+  for (const id of ['search', 'todo', 'content']) $(id).hidden = inPreview
   $('preview').hidden = !inPreview
   document.querySelector('main').classList.toggle('previewing', inPreview)
   renderPreview(inPreview ? place : null, entries.has(textId()) ? `text:${textId()}` : components.has(view) ? view : null)
@@ -385,7 +363,7 @@ function render() {
     $('subtitle').textContent = `${scan.entries.length} texts in ${scan.locales.map(languageName).join(', ')}`
     const rows = scan.entries.filter(passes)
     if (rows.length) content.push(h('section', {}, head(), rows.map((e) => row(e, [], false, 'all'))))
-    if (scan.unresolved.length && !filter && !query)
+    if (scan.unresolved.length && !onlyTodo && !query)
       content.push(
         h(
           'section',
@@ -407,7 +385,7 @@ function render() {
     )
     const body = block(c, c.id)
     if (body) content.push(body)
-    else content.push(h('p', { class: 'empty' }, filter === 'review' && !query ? 'Nothing left to review here.' : 'No texts match. Clear the search or filter to see all.'))
+    else content.push(h('p', { class: 'empty' }, onlyTodo && !query ? 'Nothing left to review here.' : 'No texts match. Clear the search to see all.'))
   } else {
     const p = pages.get(view)
     const layouts = p.layouts.map((l) => pages.get(l)).filter(Boolean)
@@ -424,7 +402,7 @@ function render() {
           'details',
           {
             class: 'layout',
-            open: open.has(id) || !!filter || !!query,
+            open: open.has(id) || onlyTodo || !!query,
             ontoggle: (ev) => {
               ev.target.open ? open.add(id) : open.delete(id)
               $('approve').hidden = !shownTodo().length
@@ -436,7 +414,7 @@ function render() {
       )
     }
   }
-  if (!content.length) content.push(h('p', { class: 'empty' }, filter === 'review' && !query ? 'Nothing left to review here.' : 'No texts match. Clear the search or filter to see all.'))
+  if (!content.length) content.push(h('p', { class: 'empty' }, onlyTodo && !query ? 'Nothing left to review here.' : 'No texts match. Clear the search to see all.'))
   $('content').replaceChildren(...content)
   $('progress').textContent = inPreview ? '' : progress(view)
   $('approve').hidden = inPreview || !shownTodo().length
@@ -961,8 +939,8 @@ addEventListener('hashchange', () => {
   if (!previewing()) origins = null
 })
 $('approve').addEventListener('click', approveAll)
-$('filter').addEventListener('change', (e) => {
-  filter = e.target.value || null
+$('todo').addEventListener('click', () => {
+  onlyTodo = !onlyTodo
   render()
 })
 $('search').addEventListener('input', (e) => {
