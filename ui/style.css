@@ -75,6 +75,22 @@ code { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .none { color: var(--warn); }
 .tag { display: inline-block; margin: 2px 6px 0 0; padding: 0 6px; border-radius: 3px; background: var(--warn-bg); color: var(--warn); font-size: 12px; }
 .pages { display: block; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12.5px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.cell { position: relative; min-width: 0; padding-right: 30px; }
+.review { position: absolute; top: 2px; right: 0; display: flex; padding: 2px; border: 1.5px solid transparent; border-radius: 50%; background: none; color: var(--soft); cursor: pointer; opacity: 0; }
+.review svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.review.todo { border-color: var(--accent); color: var(--accent); opacity: 1; }
+.review.todo svg { opacity: 0.35; }
+.review.todo:hover { background: var(--accent); color: var(--bg); }
+.review.todo:hover svg { opacity: 1; }
+.row:hover .review, .review:focus-visible { opacity: 1; }
+.was { color: var(--soft); font-size: 12.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.was del { text-decoration-color: var(--warn); }
+.counts { display: flex; gap: 8px; align-items: center; }
+nav .todo { padding: 0 6px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: 11.5px; font-weight: 600; line-height: 18px; font-variant-numeric: tabular-nums; }
+#filters .approve { border-color: var(--accent); color: var(--accent); }
+#start { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; color: var(--soft); font-size: 13px; }
+#start button, #toast button { padding: 3px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); cursor: pointer; font-size: 13px; }
+#toast { position: fixed; right: 20px; bottom: 20px; z-index: 5; display: flex; gap: 12px; align-items: center; padding: 8px 14px; border: 1px solid var(--accent); border-radius: 5px; background: var(--side); font-size: 14px; }
 .show { grid-column: -2 / -1; grid-row: 1; justify-self: end; align-self: start; display: flex; padding: 4px; border: 0; border-radius: 5px; background: none; color: var(--soft); cursor: pointer; opacity: 0.55; }
 .show svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .row:hover .show, .show:focus-visible { opacity: 1; }

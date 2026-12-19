@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url'
 import { CONFIG_FILE, loadConfig, localesOf } from './config.js'
 import { type Edit, EditError } from './edit.js'
 import { Preview, previewHost } from './preview.js'
+import { REVIEW_FILE, ReviewError, type ReviewItem, Reviews, textOf } from './review.js'
 import { includeDirs, Scanner } from './scan.js'
-import type { Config, Scan } from './types.js'
+import type { Config, Review, Scan } from './types.js'
 
 const UI = fileURLToPath(new URL('../ui/', import.meta.url))
 const FILES: Record<string, [string, string]> = {
@@ -17,16 +18,38 @@ const FILES: Record<string, [string, string]> = {
   '/style.css': ['style.css', 'text/css'],
 }
 
-export type State = { version: number; ms: number; error: string | null; scan: Scan | null; preview: PreviewInfo | null }
+export type State = {
+  version: number
+  ms: number
+  error: string | null
+  scan: Scan | null
+  preview: PreviewInfo | null
+  /** Text key -> language -> review. Null until reviewing is started. */
+  reviews: Record<string, Record<string, Review>> | null
+  reviewError: string | null
+}
 /** Language -> host name, plus how page addresses name the language. */
 type PreviewInfo = { hosts: Record<string, string>; path: string }
 
 export function startServer(root: string, port: number, log: (line: string) => void = () => {}) {
   const scanner = new Scanner(root)
-  const state: State = { version: 0, ms: 0, error: null, scan: null, preview: null }
+  const state: State = { version: 0, ms: 0, error: null, scan: null, preview: null, reviews: null, reviewError: null }
+  const reviews = new Reviews(root)
   let config: Config | undefined
   const preview = new Preview(() => config)
   const clients = new Set<http.ServerResponse>()
+
+  const publish = () => {
+    state.reviewError = null
+    try {
+      state.reviews = state.scan && reviews.status(state.scan)
+    } catch (e) {
+      state.reviews = null
+      state.reviewError = (e as Error).message
+    }
+    state.version++
+    for (const c of clients) c.write(`data: ${state.version}\n\n`)
+  }
 
   const rescan = () => {
     const start = performance.now()
@@ -45,33 +68,55 @@ export function startServer(root: string, port: number, log: (line: string) => v
       state.error = (e as Error).message
     }
     state.ms = Math.round(performance.now() - start)
-    state.version++
     log(state.error ? `Scan failed: ${state.error}` : `Scanned ${state.scan!.entries.length} texts on ${state.scan!.pages.length} routes in ${state.ms} ms`)
-    for (const c of clients) c.write(`data: ${state.version}\n\n`)
+    publish()
   }
   rescan()
   /** Files this server just wrote and already re-scanned. */
   const own = new Map<string, number>()
-  const stopWatching = watch(root, rescan, (file) => own.get(file) === fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs)
+  const stopWatching = watch(root, rescan, (file) => own.get(file) === (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0))
 
-  const edit = async (req: http.IncomingMessage, res: http.ServerResponse) => {
-    const reply = (status: number, error?: string) => {
+  const write = async (req: http.IncomingMessage, res: http.ServerResponse, action: (body: string) => object) => {
+    const reply = (status: number, error: string | null, result = {}) => {
       res.writeHead(status, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ error: error ?? null }))
+      res.end(JSON.stringify({ error, ...result }))
     }
     // Only the dashboard may write: not other sites, and not the app inside a preview.
     if (req.headers.origin !== `http://${req.headers.host}` || req.headers['content-type'] !== 'application/json')
       return reply(403, 'Not allowed')
     let body = ''
-    for await (const chunk of req.setEncoding('utf8')) if ((body += chunk).length > 200_000) return reply(413, 'Too long')
+    for await (const chunk of req.setEncoding('utf8')) if ((body += chunk).length > 5_000_000) return reply(413, 'Too long')
     try {
-      const { key, edits } = parseEdit(body)
-      for (const file of scanner.edit(key, edits)) own.set(file, fs.statSync(file).mtimeMs)
+      reply(200, null, action(body))
     } catch (e) {
-      return reply(e instanceof EditError ? 409 : 500, (e as Error).message)
+      reply(e instanceof EditError || e instanceof ReviewError ? 409 : 500, (e as Error).message)
     }
+  }
+  const mine = (file: string) => own.set(file, fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0)
+
+  const edit = (body: string) => {
+    const { key, edits } = parseEdit(body)
+    for (const file of scanner.edit(key, edits)) mine(file)
     rescan()
-    reply(200)
+    // Whoever wrote a text has reviewed it.
+    const values = state.scan?.entries.find((e) => e.key === key)?.values
+    if (!state.error && state.reviews && values) {
+      const locales = [...new Set(edits.map((e) => e.locale))]
+      reviews.set(state.scan!, locales.map((locale) => ({ key, locale, text: textOf(values[locale]) })), true)
+      mine(reviews.file)
+      publish()
+    }
+    return {}
+  }
+
+  const review = (body: string) => {
+    const { undo, items, approved } = parseReview(body)
+    if (!state.scan || state.error) throw new ReviewError('The last scan failed. Fix that first.')
+    const count = undo ? 0 : reviews.set(state.scan, items, approved)
+    if (undo) reviews.undo()
+    mine(reviews.file)
+    publish()
+    return { count }
   }
 
   const server = http.createServer((req, res) => {
@@ -81,7 +126,8 @@ export function startServer(root: string, port: number, log: (line: string) => v
     if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? '')) return void res.writeHead(403).end()
     preview.remember(req)
     const url = new URL(req.url ?? '/', 'http://localhost').pathname
-    if (url === '/api/edit' && req.method === 'POST') return void edit(req, res).catch(() => res.destroy())
+    if (url === '/api/edit' && req.method === 'POST') return void write(req, res, edit).catch(() => res.destroy())
+    if (url === '/api/review' && req.method === 'POST') return void write(req, res, review).catch(() => res.destroy())
     if (url === '/api/state') {
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       return void res.end(JSON.stringify(state))
@@ -133,6 +179,22 @@ function parseEdit(body: string): { key: string; edits: Edit[] } {
   return data as { key: string; edits: Edit[] }
 }
 
+function parseReview(body: string): { undo: boolean; approved: boolean; items: ReviewItem[] } {
+  let data: { undo?: unknown; approved?: unknown; items?: Partial<ReviewItem>[] }
+  try {
+    data = JSON.parse(body)
+  } catch {
+    throw new ReviewError('Not a valid review')
+  }
+  if (data?.undo === true) return { undo: true, approved: false, items: [] }
+  const ok =
+    typeof data?.approved === 'boolean' &&
+    Array.isArray(data.items) &&
+    data.items.every((i) => typeof i?.key === 'string' && typeof i.locale === 'string' && typeof i.text === 'string')
+  if (!ok) throw new ReviewError('Not a valid review')
+  return { undo: false, approved: data.approved as boolean, items: data.items as ReviewItem[] }
+}
+
 function watch(root: string, onChange: () => void, ignore: (file: string) => boolean): () => void {
   let timer: NodeJS.Timeout | undefined
   const changed = () => {
@@ -151,7 +213,7 @@ function watch(root: string, onChange: () => void, ignore: (file: string) => boo
   const watchers = [...targets]
     .filter((d) => d !== root && fs.existsSync(d))
     .map((d) => fs.watch(d, { recursive: true }, (_, f) => f && /\.(tsx?|jsx?|json)$/.test(f) && !ignore(path.join(d, f)) && changed()))
-  watchers.push(fs.watch(root, (_, f) => (f === CONFIG_FILE || /^tsconfig.*\.json$/.test(f ?? '')) && changed()))
+  watchers.push(fs.watch(root, (_, f) => (f === CONFIG_FILE || f === REVIEW_FILE || /^tsconfig.*\.json$/.test(f ?? '')) && !ignore(path.join(root, f!)) && changed()))
   return () => {
     clearTimeout(timer)
     for (const w of watchers) w.close()

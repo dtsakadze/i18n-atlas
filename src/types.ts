@@ -66,6 +66,13 @@ export type Entry = {
   usages: number[]
 }
 
+/** `changed`: differs from the approved text. `source`: the source language changed after approval. */
+export type Review = {
+  status: 'new' | 'changed' | 'source' | 'reviewed'
+  was?: string
+  sourceWas?: string
+}
+
 export type Usage = {
   id: number
   file: string

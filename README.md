@@ -10,9 +10,10 @@ See which translations each page of your app uses, where each one appears, and h
 - **Problems found for you.** Missing, empty and unused texts, keys that don't exist, variables that differ between languages.
 - **Live preview.** Your real running page in several languages at once, scrolling and navigating together.
 - **Edit in place.** Click a text in the preview, change it in any language, and it's saved to your translation files.
+- **Review what's new.** See which texts you haven't approved yet, or that changed since you did. Handy when AI writes them.
 - **Nothing to maintain.** Results come from reading your code with the TypeScript compiler. No AI, no manual mapping of texts to pages, and the same code always gives the same result.
 
-Scanning never runs your app's code, and nothing is written unless you press Save on a text.
+Scanning never runs your app's code, and nothing is written unless you save or approve a text.
 
 > Early version: no releases yet, and config options may still change.
 
@@ -158,6 +159,17 @@ In the **Texts** tab, click any text to edit it in place, in every shown languag
 - If a text is used in more than one place, the panel says where else it will change.
 - Texts assembled by code, such as `'a' + b`, and missing translations can't be edited here. Change those in the file.
 
+### Reviewing texts
+
+The dashboard asks once whether to keep track of reviews. **Review them all** starts with every text unreviewed. **Only new and changed ones** approves everything as it is now.
+
+- The tick next to each text approves it, per language. **To review** shows what's left, and **Approve all shown** approves everything on screen.
+- If an approved text changes, it comes back for review with its old wording.
+- If the source language changes, its translations come back too.
+- Saving a text in the dashboard approves it.
+
+Approved texts are kept in `i18n-atlas.reviewed.json`. Commit it to share reviews with your team. Your app never loads it, and it needs no flags in your translation files. If AI works in your project, tell it to leave this file alone. To stop tracking reviews, delete the file.
+
 ### Everything else
 
 | Option | Default | |
@@ -207,6 +219,7 @@ pnpm test     # also compiles
 | `src/pages.ts` | Finds pages and what they can reach |
 | `src/preview.ts` | Serves the app once per language |
 | `src/edit.ts` | Writes edited texts back into the files |
+| `src/review.ts` | Remembers approved texts and spots changes |
 | `ui/` | The dashboard, plain JavaScript with no build step |
 
 ## License

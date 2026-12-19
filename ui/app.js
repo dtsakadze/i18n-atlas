@@ -22,6 +22,9 @@ let filter = null
 let query = ''
 const open = new Set()
 let preview = null
+/** Key -> language -> review; null until reviewing is started. */
+let reviews = null
+let reviewError = null
 let hidden = new Set(JSON.parse(localStorage.getItem('hidden-languages') ?? '[]'))
 
 function h(tag, props = {}, ...children) {
@@ -58,8 +61,14 @@ const languageName = (code) => {
 const searchable = (e) =>
   [e.key, ...Object.values(e.values).map((v) => v?.text ?? '')].join('\n').toLowerCase()
 
+const reviewOf = (e, locale) => reviews?.[e.key]?.[locale]
+const needsReview = (e) => shownLocales().some((l) => (reviewOf(e, l)?.status ?? 'reviewed') !== 'reviewed')
+
+const FILTERS = { review: needsReview, shared: (e) => e.pages.length > 1 }
+const fits = (e, f) => (FILTERS[f] ? FILTERS[f](e) : e.issues.includes(f))
+
 function passes(e) {
-  if (filter === 'shared' ? e.pages.length < 2 : filter && !e.issues.includes(filter)) return false
+  if (filter && !fits(e, filter)) return false
   return !query || searchable(e).includes(query.toLowerCase())
 }
 
@@ -77,6 +86,91 @@ const withVariables = (text) =>
     .filter(Boolean)
     .flatMap((part) => (/^\{.*\}$/.test(part) ? h('span', { class: 'var' }, part) : highlight(part)))
 
+const check = () => svg('<path d="m6 12.5 4 4 8-9"/>')
+
+/** Approves one text in one language, or takes that back. */
+function reviewMark(e, locale) {
+  const review = reviewOf(e, locale)
+  if (!review) return null
+  const done = review.status === 'reviewed'
+  const name = `${e.key} in ${languageName(locale)}`
+  return h(
+    'button',
+    {
+      class: `review${done ? '' : ' todo'}`,
+      title: done ? 'Reviewed. Click to mark as not reviewed' : 'Approve',
+      'aria-label': done ? `Mark ${name} as not reviewed` : `Approve ${name}`,
+      'data-key': e.key,
+      'data-locale': locale,
+      onclick: (ev) => {
+        ev.stopPropagation()
+        sendReview({ approved: !done, items: [{ key: e.key, locale }] })
+      },
+    },
+    check(),
+  )
+}
+
+/** What changed since the text was approved. */
+function reviewNote(e, locale) {
+  const review = reviewOf(e, locale)
+  if (!review || review.status === 'reviewed' || review.status === 'new') return null
+  return h(
+    'div',
+    { class: 'was', lang: 'en' },
+    review.was !== undefined && h('div', {}, 'Was: ', h('del', { lang: locale }, review.was || '(empty)')),
+    review.sourceWas !== undefined &&
+      h('div', {}, `${languageName(scan.sourceLocale)} was: `, h('del', { lang: scan.sourceLocale }, review.sourceWas || '(missing)')),
+  )
+}
+
+const textToReview = (value) => (value.variants ? value.variants.map((v) => `[${v.when}] ${v.text}`).join('\n') : value.text)
+
+async function sendReview({ undo, approved, items = [] }) {
+  const body = undo ? { undo } : { approved, items: items.map((i) => ({ ...i, text: textToReview(entries.get(i.key).values[i.locale]) })) }
+  let result
+  try {
+    const res = await fetch('/api/review', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    result = await res.json()
+    if (!result.error) await load()
+  } catch {
+    result = { error: 'No answer from i18n-atlas. Is it still running?' }
+  }
+  if (result.error) return toast(result.error)
+  if (undo) return toast('Undone')
+  const n = result.count
+  const skipped = items.length - n
+  if (items.length)
+    toast(`${n} ${n === 1 ? 'text' : 'texts'} ${approved ? 'approved' : 'marked as not reviewed'}${skipped ? `, ${skipped} skipped because they just changed` : ''}`, n > 0)
+}
+
+let toastTimer
+function toast(text, canUndo = false) {
+  clearTimeout(toastTimer)
+  $('toast').hidden = false
+  $('toast').replaceChildren(text, canUndo ? h('button', { onclick: () => sendReview({ undo: true }) }, 'Undo') : '')
+  toastTimer = setTimeout(() => ($('toast').hidden = true), 8000)
+}
+
+/** Approves what is on screen: not what a filter, a hidden language or a closed layout leaves out. */
+function approveShown() {
+  const items = new Map()
+  for (const b of $('content').querySelectorAll('.review.todo'))
+    if (b.checkVisibility()) items.set(JSON.stringify([b.dataset.key, b.dataset.locale]), { key: b.dataset.key, locale: b.dataset.locale })
+  if (items.size) sendReview({ approved: true, items: [...items.values()] })
+}
+
+/** Shown until the first choice, which creates the file reviews are kept in. */
+function renderStart() {
+  $('start').hidden = !!reviews || !!reviewError
+  const everything = () => scan.entries.flatMap((e) => scan.locales.filter((l) => e.values[l]).map((locale) => ({ key: e.key, locale })))
+  $('start').replaceChildren(
+    h('span', {}, 'Keep track of which texts you have reviewed?'),
+    h('button', { onclick: () => sendReview({ approved: true, items: [] }) }, 'Review them all'),
+    h('button', { onclick: () => sendReview({ approved: true, items: everything() }) }, 'Only new and changed ones'),
+  )
+}
+
 function textCell(value, locale, onedit) {
   const onclick = () => {
     // Selecting text to copy it is not a click.
@@ -93,13 +187,14 @@ function textCell(value, locale, onedit) {
   return cell
 }
 
-const eye = () => {
+function svg(shapes) {
   const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   icon.setAttribute('viewBox', '0 0 24 24')
   icon.setAttribute('aria-hidden', 'true')
-  icon.innerHTML = '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'
+  icon.innerHTML = shapes
   return icon
 }
+const eye = () => svg('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>')
 
 function row(e, usages, member, scope) {
   const id = `${scope}|${e.key}`
@@ -133,7 +228,12 @@ function row(e, usages, member, scope) {
         ),
       places.length === 0 && e.usages.length > 0 && h('div', { class: 'where' }, 'Used in code no page reaches'),
     ),
-    editingThis ? inline.host : shownLocales().map((l) => textCell(e.values[l], l, () => openInline(id, e.key, l))),
+    editingThis
+      ? inline.host
+      : shownLocales().map((l) => {
+          const cell = textCell(e.values[l], l, () => openInline(id, e.key, l))
+          return h('div', { class: 'cell' }, cell, reviewMark(e, l), reviewNote(e, l))
+        }),
     showing &&
       h(
         'button',
@@ -207,8 +307,11 @@ function currentKeys(view) {
 }
 
 function renderNav(view) {
-  const link = (id, text, count) =>
-    h('a', { href: linkTo(id, previewing() && !!placeOf(id)), 'aria-current': view === id && 'page' }, h('span', {}, text), h('span', { class: 'count' }, String(count)))
+  const link = (id, text, count) => {
+    const keys = id === 'all' ? scan.entries : (pages.get(id) ?? components.get(id)).keys.map((k) => entries.get(k))
+    const todo = reviews ? keys.filter(needsReview).length : 0
+    return h('a', { href: linkTo(id, previewing() && !!placeOf(id)), 'aria-current': view === id && 'page' }, h('span', {}, text), h('span', { class: 'counts' }, todo > 0 && h('span', { class: 'todo', title: `${todo} to review` }, String(todo)), h('span', { class: 'count' }, String(count))))
+  }
   const of = (kind) => scan.pages.filter((p) => p.kind === kind)
   const all = link('all', 'All texts', scan.entries.length)
   const choose = (what) => () => {
@@ -237,8 +340,8 @@ function renderNav(view) {
 }
 
 function renderFilters(list) {
-  const count = (f) => list.filter((e) => (f === 'shared' ? e.pages.length > 1 : e.issues.includes(f))).length
-  const names = { ...ISSUES, shared: 'On several pages' }
+  const count = (f) => list.filter((e) => fits(e, f)).length
+  const names = { review: 'To review', ...ISSUES, shared: 'On several pages' }
   if (scan.locales.length > 2) names.same = 'Same as source'
   $('filters').replaceChildren(
     ...Object.entries(names)
@@ -256,6 +359,7 @@ function renderFilters(list) {
           `${name} ${count(f)}`,
         ),
       ),
+    count('review') > 0 ? h('button', { class: 'approve', onclick: approveShown }, 'Approve all shown') : '',
   )
 }
 
@@ -263,6 +367,7 @@ function render() {
   if (!scan) return
   // Building the new rows moves the open editor, which drops the cursor; it is put back at the end.
   const typing = inline?.host.contains(document.activeElement) ? document.activeElement : null
+  const mark = document.activeElement?.closest?.('.review')?.dataset
   let view = viewId()
   if (view !== 'all' && !pages.has(view) && !components.has(view)) view = 'all'
   document.documentElement.style.setProperty('--langs', shownLocales().length)
@@ -272,6 +377,7 @@ function render() {
   const place = placeOf(view)
   const inPreview = previewing() && !!place
   renderChoices(view, inPreview)
+  renderStart()
   for (const id of ['search', 'filters', 'content']) $(id).hidden = inPreview
   $('preview').hidden = !inPreview
   document.querySelector('main').classList.toggle('previewing', inPreview)
@@ -334,6 +440,7 @@ function render() {
   if (!content.length) content.push(h('p', { class: 'empty' }, 'No texts match. Clear the search or filter to see all.'))
   $('content').replaceChildren(...content)
   if (typing?.isConnected) typing.focus({ preventScroll: true })
+  if (mark) [...$('content').querySelectorAll('.review')].find((b) => b.dataset.key === mark.key && b.dataset.locale === mark.locale)?.focus({ preventScroll: true })
 }
 
 /* ---------- preview ---------- */
@@ -754,6 +861,8 @@ async function saveEditor(me, button) {
   me.saving = true
   button.disabled = true
   setNote(me, 'Saving')
+  // Its Undo would now take back this save's approval instead.
+  $('toast').hidden = true
   const edits = me.fields
     .filter((f) => f.input.value !== f.was)
     .map((f) => ({ locale: f.locale, variant: f.variant, text: f.input.value, was: f.was }))
@@ -801,12 +910,16 @@ async function load() {
     return
   }
   last = raw
-  $('error').hidden = !state.error
-  $('error').textContent = state.error ? `Scan failed, showing the last good one. ${state.error}` : ''
+  const problems = [state.error && `Scan failed, showing the last good one. ${state.error}`, state.reviewError].filter(Boolean)
+  $('error').hidden = !problems.length
+  $('error').textContent = problems.join('\n')
   if (!state.scan) return
   const before = entries
   scan = state.scan
   preview = state.preview
+  reviews = state.reviews
+  reviewError = state.reviewError
+  if (!reviews && filter === 'review') filter = null
   entries = new Map(scan.entries.map((e) => [e.key, e]))
   pages = new Map(scan.pages.map((p) => [p.id, p]))
   components = new Map(componentsOf(scan).map((c) => [c.id, c]))
