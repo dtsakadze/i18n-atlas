@@ -1,0 +1,28 @@
+{
+  "home": {
+    "title": "Good coffee, delivered",
+    "subtitle": "Roasted on Monday, at your door by Thursday.",
+    "search": "Search beans and gear"
+  },
+  "product": {
+    "add": "Add to cart",
+    "soldOut": "Sold out",
+    "price": "From {price}"
+  },
+  "cart": {
+    "title": "Your cart",
+    "empty": "Your cart is empty.",
+    "items_one": "{count} item",
+    "items_other": "{count} items",
+    "checkout": "Check out",
+    "coupon": "Have a coupon?"
+  },
+  "order": {
+    "title": "Order {number}",
+    "status": {
+      "packed": "Packed",
+      "sent": "On its way",
+      "delivered": "Delivered"
+    }
+  }
+}

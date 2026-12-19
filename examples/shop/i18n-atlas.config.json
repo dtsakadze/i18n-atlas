@@ -1,0 +1,17 @@
+{
+  "name": "Example shop",
+  "sourceLocale": "en",
+  "messages": {
+    "type": "json",
+    "path": "locales/{locale}.json",
+    "locales": ["en", "de"]
+  },
+  "routes": {
+    "type": "manual",
+    "pages": {
+      "/": "src/pages/Home.tsx",
+      "/cart": "src/pages/Cart.tsx",
+      "/orders/:id": "src/pages/Order.tsx"
+    }
+  }
+}

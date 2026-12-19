@@ -1,0 +1,27 @@
+{
+  "home": {
+    "title": "Guter Kaffee, geliefert",
+    "subtitle": "Montags geröstet, bis Donnerstag bei dir.",
+    "search": "Bohnen und Zubehör suchen"
+  },
+  "product": {
+    "add": "In den Warenkorb",
+    "soldOut": "Ausverkauft",
+    "price": "Ab {price}"
+  },
+  "cart": {
+    "title": "Dein Warenkorb",
+    "empty": "Dein Warenkorb ist leer.",
+    "items_one": "{count} Artikel",
+    "items_other": "{count} Artikel",
+    "checkout": "Zur Kasse",
+    "coupon": "Hast du einen Gutschein?"
+  },
+  "order": {
+    "title": "Bestellung",
+    "status": {
+      "packed": "Verpackt",
+      "sent": "Unterwegs"
+    }
+  }
+}

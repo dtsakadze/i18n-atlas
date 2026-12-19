@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "description": "Local dashboard: which translations each page uses, side by side per language.",
+  "license": "MIT",
+  "repository": "github:dtsakadze/i18n-atlas",
+  "keywords": ["i18n", "translations", "localization", "i18next", "next-intl", "devtools"],
   "type": "module",
   "bin": { "i18n-atlas": "./dist/cli.js" },
   "files": ["dist", "ui"],
@@ -10,6 +13,7 @@
     "build": "tsc",
     "dev": "tsc --watch",
     "prepare": "tsc",
+    "example": "tsc && cd examples/shop && node ../../dist/cli.js --port 4410",
     "test": "tsc && node --test test/*.test.mjs"
   },
   "dependencies": { "typescript": "^6.0.2" },

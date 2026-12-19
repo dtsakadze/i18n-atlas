@@ -138,3 +138,13 @@ test('server: live re-scan on save, keeps last good scan, local hosts only', asy
   )
   assert.equal(status, 403)
 })
+
+test('the example in the README shows what it says', () => {
+  const s = new Scanner(fileURLToPath(new URL('../examples/shop', import.meta.url))).scan()
+  assert.deepEqual(Object.fromEntries(s.entries.filter((e) => e.issues.length).map((e) => [e.key, e.issues])), {
+    'cart.coupon': ['unused'],
+    'order.status.delivered': ['missing'],
+    'order.title': ['params'],
+  })
+  assert.deepEqual(entry(s, 'product.add').pages, ['/', '/cart'])
+})

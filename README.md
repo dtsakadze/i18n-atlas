@@ -1,80 +1,198 @@
 # i18n-atlas
 
-Local dashboard showing which translations each page uses, with all languages side by side. Results come from parsing the code with the TypeScript compiler: no AI, nothing to maintain by hand, same code = same output. It never runs or edits the app.
+See which translations each page of your app uses, where each one appears, and how the languages compare. Runs as a local dashboard that updates every time you save.
 
-## Use in an app
+![The cart page of the example app, with its texts in English and German](docs/page.jpg)
 
-1. `pnpm add -D link:../i18n-atlas` (path to this repo)
-2. Add `i18n-atlas.config.json` next to `package.json`
-3. `pnpm i18n-atlas` and open http://localhost:4400. It re-scans on every save.
+- **Per page.** Every text a page can show, grouped by component, with the element and line it lands on.
+- **Side by side.** All languages next to each other. Show or hide any of them.
+- **Problems found for you.** Missing, empty and unused texts, keys that don't exist, variables that differ between languages.
+- **Live preview.** Your real running page in several languages at once, scrolling and navigating together.
+- **Nothing to maintain.** Results come from reading your code with the TypeScript compiler. No AI, no manual mapping of texts to pages, and the same code always gives the same result.
 
-`pnpm i18n-atlas scan` prints the same data as JSON.
+Scanning never runs or edits your app's code.
 
-## Config
+> Early version: no releases yet, and config options may still change.
 
-Typed dictionaries, `t.home.title`:
+## Try the example
 
-```json
-{
-  "sourceLocale": "en",
-  "messages": {
-    "type": "typescript",
-    "locales": {
-      "en": { "file": "src/i18n/en.ts", "export": "en" },
-      "ka": { "file": "src/i18n/ka.ts", "export": "ka" }
-    }
-  },
-  "routes": { "type": "tanstack" }
-}
+```bash
+git clone https://github.com/dtsakadze/i18n-atlas.git
+cd i18n-atlas
+pnpm install
+pnpm example
 ```
 
-JSON dictionaries, `t('home.title')` (i18next, next-intl and similar):
+Open http://localhost:4410. The code is in [`examples/shop`](examples/shop). It has three mistakes to find: a missing German text, a German text that drops the order number, and a text nothing uses.
+
+![The order page, showing a missing translation and a text with different variables](docs/issues.jpg)
+
+## Add it to your app
+
+You need Node 22 or newer, and a `tsconfig.json`.
+
+**1. Install**
+
+```bash
+pnpm add -D github:dtsakadze/i18n-atlas
+```
+
+**2. Add `i18n-atlas.config.json`** next to your `package.json`. For JSON translations used as `t('home.title')`:
 
 ```json
 {
   "sourceLocale": "en",
   "messages": {
     "type": "json",
-    "path": "locales/{locale}/{ns}.json",
-    "locales": ["en", "de"],
-    "defaultNamespace": "common"
+    "path": "locales/{locale}.json",
+    "locales": ["en", "de"]
   },
-  "routes": { "type": "manual", "pages": { "/": "src/pages/Home.tsx" } }
+  "routes": {
+    "type": "manual",
+    "pages": {
+      "/": "src/pages/Home.tsx",
+      "/cart": "src/pages/Cart.tsx"
+    }
+  }
 }
 ```
 
-| Option | Default | |
-| --- | --- | --- |
-| `name` | folder name | Shown in the dashboard |
-| `include` | `["src"]` | Folders that count as app code |
-| `tsconfig` | `tsconfig.json` | |
-| `port` | `4400` | `--port` overrides it |
-| `preview` | off | See Preview |
-| `routes.dir` | `src/routes` | TanStack only |
-| `messages.functions` | `["t"]` | JSON only: translate function names |
-| `messages.hooks` | `useTranslations`, `useTranslation`, `getTranslations`, `getTranslation` | JSON only: where a namespace is set |
+**3. Start it**
 
-## Preview
+```bash
+pnpm i18n-atlas
+```
 
-Shows the running app's real page in each selected language, side by side. Scrolling and navigation stay in sync, and hot reload works. Start the app, then open a page and choose Preview.
+Open http://localhost:4400 and keep it open while you work.
+
+## What works with what
+
+| | Supported |
+| --- | --- |
+| Code | TypeScript and JSX. Plain JavaScript if `allowJs` is on in your tsconfig. Not `.vue` or `.svelte` files. |
+| Translations | JSON files with `t('key')` (i18next, next-intl and similar), or typed objects used as `t.home.title` |
+| Pages | Found automatically with TanStack Router and Start. Listed in the config for any other router. |
+| Preview | Any app with a local dev server that picks its language from a cookie or the address |
+
+## Config
+
+### Translations in JSON files
+
+```json
+"messages": {
+  "type": "json",
+  "path": "locales/{locale}/{ns}.json",
+  "locales": ["en", "de"],
+  "defaultNamespace": "common"
+}
+```
+
+- `path`: where the files are. `{ns}` is for one file per namespace; leave it out if each language is one file.
+- `defaultNamespace`: used when a key names no namespace. Only with `{ns}`.
+- `functions`: names of your translate functions. Default `["t"]`.
+- `hooks`: functions that set a namespace, as in `useTranslations('home')`. Default `["useTranslations", "useTranslation", "getTranslations", "getTranslation"]`.
+
+Understood in code: `t('a.b')`, `t('ns:a.b')`, `` t(`status.${x}`) ``, `t.rich('a')`, `<Trans i18nKey="a" />`, and i18next plurals (`items_one`, `items_other`).
+
+### Translations as typed objects
+
+```ts
+// src/i18n/en.ts
+export const en = {
+  home: { title: 'Home', hello: (name: string) => `Hello ${name}` },
+}
+```
+
+```json
+"messages": {
+  "type": "typescript",
+  "locales": {
+    "en": { "file": "src/i18n/en.ts", "export": "en" },
+    "de": { "file": "src/i18n/de.ts", "export": "de" }
+  }
+}
+```
+
+How `t` reaches your components doesn't matter: types are followed through hooks, props and helper functions. Texts written as functions appear as `Hello {name}`, with one line per outcome if they contain a condition.
+
+### Pages
+
+TanStack Router or Start, with layouts included:
+
+```json
+"routes": { "type": "tanstack", "dir": "src/routes" }
+```
+
+Any other router, as page address and entry file:
+
+```json
+"routes": { "type": "manual", "pages": { "/": "src/pages/Home.tsx" } }
+```
+
+### Preview
 
 ```json
 "preview": { "url": "http://localhost:3000", "cookie": "locale" }
 ```
 
-- `url`: the app's dev server. Local addresses only.
-- `cookie`: name of the cookie holding the language.
-- `path`: for apps with the language in the address, e.g. `/{locale}{path}` or `{path}?lang={locale}`.
+- `url`: your dev server. Local addresses only.
+- `cookie`: name of the cookie that holds the language.
+- `path`: for apps with the language in the address, such as `"/{locale}{path}"` or `"{path}?lang={locale}"`.
 
-Each language is served from its own host (`en.localhost`, `ka.localhost`), which passes requests on with that language set. If you are signed in to the app at `localhost` in the same browser, previews are signed in too. Actions in a preview are real: saving or deleting there changes the app's data.
+Start your app, open a page in the dashboard and choose **Preview**. Pages with a variable part, such as `/orders/:id`, ask for a real address once.
+
+Each language is served from its own local address (`en.localhost`, `de.localhost`) that passes requests on to your app with that language set. If you are signed in to your app at `localhost` in the same browser, previews are signed in too.
+
+**Previews are your real app.** Saving or deleting something there changes your development data.
+
+### Everything else
+
+| Option | Default | |
+| --- | --- | --- |
+| `sourceLocale` | required | The language others are compared with |
+| `name` | folder name | Shown in the dashboard |
+| `include` | `["src"]` | Folders that count as app code |
+| `tsconfig` | `"tsconfig.json"` | |
+| `port` | `4400` | |
+
+## Commands
+
+| | |
+| --- | --- |
+| `i18n-atlas` | Start the dashboard and re-scan on every save |
+| `i18n-atlas --port 5000` | Use another port |
+| `i18n-atlas scan` | Print the full result as JSON, for scripts |
+
+## How it works
+
+1. Reads the translation files as syntax, without running them.
+2. Finds every place a translation is used, and works out which key it means from the types.
+3. Starts at each page and follows what it uses, declaration by declaration. Importing one component from a file doesn't pull in the file's other components.
 
 ## Limits
 
 - A page lists every text it *can* show, including error and empty states.
-- Keys picked at runtime appear as a group (`errors.*`). Fully dynamic `t(key)` calls are listed under All texts.
-- Components passed around as data (registries, config objects) are followed only if the page's code refers to them.
-- Text hardcoded in components is not reported.
+- When a key is picked at runtime, all the keys it could be are listed as a group. If nothing is known about it, as in `t(key)`, the call is listed under All texts.
+- Components a page only reaches through data, such as a registry, are found only if the page's code refers to that data.
+- Text written directly in components, without a translation, isn't reported.
+- With `manual` routes, shared layouts aren't added to pages automatically.
 
-## Develop
+## Development
 
-`pnpm dev` (compile on change), `pnpm test`.
+```bash
+pnpm install
+pnpm dev      # compile on change
+pnpm test
+```
+
+| | |
+| --- | --- |
+| `src/messages.ts` | Reads translation files |
+| `src/usages.ts` | Finds where translations are used |
+| `src/pages.ts` | Finds pages and what they can reach |
+| `src/preview.ts` | Serves the app once per language |
+| `ui/` | The dashboard, plain JavaScript with no build step |
+
+## License
+
+[MIT](LICENSE)
